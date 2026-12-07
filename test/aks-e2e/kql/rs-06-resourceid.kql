@@ -1,0 +1,6 @@
+// [rs] _ResourceId values, and whether PR #1 (=~ full ID) and PR #2 (endswith cluster suffix) filters match.
+{TABLE}
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| summarize events = count() by _ResourceId
+| extend pr1FullIdMatch = _ResourceId =~ "{AKS_ID}",
+         pr2SuffixMatch = _ResourceId endswith "{CLUSTER_SUFFIX}"

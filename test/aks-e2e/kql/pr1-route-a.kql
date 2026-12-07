@@ -1,0 +1,23 @@
+// The query from the PR #1 guide (docs/ja/setup-guide/aks-audit-logs.md, route A), unchanged.
+AKSAuditAdmin
+| where TimeGenerated between (todatetime("{FROM}") .. todatetime("{TO}"))
+| where _ResourceId =~ "{AKS_ID}"
+| where Stage == "ResponseComplete"
+| project line = bag_pack(
+    "kind", "Event",
+    "apiVersion", "audit.k8s.io/v1",
+    "level", Level,
+    "auditID", AuditId,
+    "stage", Stage,
+    "requestURI", RequestUri,
+    "verb", Verb,
+    "user", User,
+    "sourceIPs", SourceIps,
+    "userAgent", UserAgent,
+    "objectRef", ObjectRef,
+    "responseStatus", ResponseStatus,
+    "requestObject", RequestObject,
+    "responseObject", ResponseObject,
+    "requestReceivedTimestamp", RequestReceivedTime,
+    "stageTimestamp", StageReceivedTime,
+    "annotations", Annotations)

@@ -1,0 +1,4 @@
+// Raw rows of {TABLE} for the PR #3 upload test (no reshaping on the Azure side).
+{TABLE}
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| where _ResourceId =~ "{AKS_ID}"

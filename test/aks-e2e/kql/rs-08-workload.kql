@@ -1,0 +1,8 @@
+// [rs] What the sample workload produced, by verb / resource / response code.
+{TABLE}
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| where Stage == "ResponseComplete"
+| where RequestUri has "khi-e2e"
+| extend o = todynamic(ObjectRef), s = todynamic(ResponseStatus), imp = todynamic(ImpersonatedUser)
+| summarize events = count(), impersonated = countif(isnotempty(tostring(imp))) by Verb, resource = tostring(o.resource), subresource = tostring(o.subresource), code = toint(s.code)
+| order by resource asc, Verb asc, code asc

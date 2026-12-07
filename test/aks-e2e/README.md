@@ -1,0 +1,130 @@
+# AKS 実クラスタ検証キット（使い捨て）
+
+KHI の AKS 対応（PR #1〜#3）を実際の AKS クラスタで確かめるための、使い捨て環境一式です。
+作って、監査ログを出して、確認して、消すまでをスクリプトで行います。
+
+確認する項目と手順は [CHECKLIST.md](./CHECKLIST.md) にまとめています。
+
+## 何が作られるか
+
+IaC は **Bicep** を選びました（Terraform ではありません）。Azure だけで完結し、state ファイルを管理しなくてよく、
+後片付けがリソースグループの削除 1 回で済むためです。
+
+| リソース | 名前（既定） | 用途 |
+| --- | --- | --- |
+| リソースグループ | `khi-e2e-rg` | すべてをこの中に作る |
+| AKS | `khi-e2e-aks` | Free ティア、ノード 1 台（`Standard_B2s`）、Azure CNI Overlay |
+| Log Analytics ワークスペース | `khi-e2e-law-rs` | 診断設定「リソース固有」モード → `AKSAudit` / `AKSAuditAdmin` テーブル |
+| Log Analytics ワークスペース | `khi-e2e-law-diag` | 診断設定「Azure 診断」モード → `AzureDiagnostics` テーブル（`log_s`） |
+| ストレージアカウント | `khie2e<ランダム>` | 同じログの BLOB アーカイブ（`insights-logs-kube-audit(-admin)`） |
+| 診断設定 ×2 | `khi-e2e-resource-specific` / `khi-e2e-azurediagnostics-and-storage` | `kube-audit-admin` と `kube-audit` を上記に送る |
+
+ワークスペースを 2 つに分けているのは、同じカテゴリを同じワークスペースに 2 つのモードで送れるかがドキュメントで明確でないためです。
+これで 3 つの PR が読むすべての形式（リソース固有テーブル、`AzureDiagnostics`、ストレージ BLOB）が一度にそろいます。
+
+## 費用の目安
+
+【概算・未検証】東日本リージョン、数時間の利用を想定しています。正確な金額は [Azure 料金計算ツール](https://azure.microsoft.com/pricing/calculator/) で確認してください。
+
+- AKS コントロールプレーン: Free ティアなので無料
+- ノード VM（`Standard_B2s` ×1）+ OS ディスク 30GB + Standard Load Balancer / パブリック IP: 1 時間あたり数十円程度
+- Log Analytics: 取り込み量に比例（GB 単価は数百円）。`kube-audit`（get/list を含む全量）は量が多いので、
+  **各ワークスペースに 1 日 2GB の取り込み上限**をかけています（`DAILY_QUOTA_GB` で変更可）
+- ストレージ: ごくわずか
+
+実際の取り込み量は `scripts/collect.sh check` の `usage-rs` / `usage-diag` で確認できます（チェック項目 C-4）。
+**使い終わったら必ず `scripts/down.sh` を実行してください。**
+
+`kube-audit`（全量）が不要なら `ENABLE_KUBE_AUDIT=false` で作るとログ量が大きく減ります。ただしその場合 `AKSAudit` と `AzureDiagnostics:kube-audit` は確認できません。
+
+## 必要なもの
+
+- Azure サブスクリプション（リソースグループを作れる権限。Owner または Contributor）
+- Azure CLI（`az`、2.60 以降を推奨）で `az login` 済み。Bicep は `az` が自動で取得します
+- `kubectl`、`jq`
+- bash（macOS / Linux / WSL）
+- KHI を動かす環境（Docker、または PR #2/#3 をビルドするための Go と Node.js。CHECKLIST.md の手順 6 を参照）
+
+## 使い方
+
+```bash
+cd test/aks-e2e
+
+# 1. 環境を作る（10 分前後）。リージョンや VM サイズは環境変数で変更可
+LOCATION=japaneast NODE_VM_SIZE=Standard_B2s scripts/up.sh
+
+# 2. サンプルワークロードを流す（15 分前後）。各フェーズの時刻は out/workload-timeline.tsv に残る
+scripts/workload.sh
+
+# 3. ログが届くのを 10〜15 分待ってから、確認クエリを実行
+scripts/collect.sh check
+
+# 4. KHI に読ませるファイルを書き出す（out/export/）
+scripts/collect.sh export
+
+# 5. CHECKLIST.md に沿って KHI で確認する
+
+# 6. 後片付け
+scripts/down.sh
+```
+
+`up.sh` は kubeconfig を `out/kubeconfig` に書き出すので、普段使っている `~/.kube/config` は変更しません。
+手で `kubectl` を使うときは `source out/env.sh && export KUBECONFIG=$PWD/out/kubeconfig` してください。
+
+### up.sh の環境変数
+
+| 変数 | 既定値 | 説明 |
+| --- | --- | --- |
+| `PREFIX` | `khi-e2e` | リソース名の接頭辞。複数環境を並べるときに変える |
+| `LOCATION` | `japaneast` | リージョン |
+| `NODE_VM_SIZE` | `Standard_B2s` | リージョンやクォータで使えない場合は `Standard_B2s_v2`、`Standard_D2s_v5` など |
+| `NODE_COUNT` | `1` | ノード数 |
+| `K8S_VERSION` | （空＝既定） | Kubernetes バージョン |
+| `ENABLE_KUBE_AUDIT` | `true` | `kube-audit`（全量）も送るか |
+| `DAILY_QUOTA_GB` | `2` | ワークスペースごとの 1 日の取り込み上限（GB）。`-1` で無制限 |
+| `AZURE_SUBSCRIPTION_ID` | 現在の `az account` | 使うサブスクリプション |
+
+### workload.sh が起こすこと
+
+| フェーズ | 内容 | 監査ログで見たいもの |
+| --- | --- | --- |
+| setup | Namespace、ServiceAccount、Role、RoleBinding | RBAC リソースの create |
+| deploy | ConfigMap + Deployment(3) + Service | Deployment / ReplicaSet / Pod の生成 |
+| scale | 3 → 5 → 2 | `deployments/scale`、Pod の増減 |
+| config-change | ConfigMap 更新、`rollout restart` | ConfigMap の差分、新しい ReplicaSet |
+| image-rollout | イメージ v1 → v2、`rollout undo` | リビジョンの切り替わり |
+| patch-styles | label / annotate / server-side apply | patch の種類の違い |
+| custom-resource | CRD と Widget の作成・変更・削除 | カスタムリソース |
+| job | Job の完了 | Job / Pod の完了 |
+| secret | Secret の作成・置き換え | 監査レベル（Metadata のみか） |
+| large-objects | 約 16KB / 48KB / 200KB / 690KB の ConfigMap | `skipped-too-big-size-object`、`log_s` の切り捨て |
+| failures | ImagePullBackOff、CrashLoopBackOff、422、403（なりすまし）、409、404 | エラー応答、`ImpersonatedUser` |
+| node-and-exec | ノードの cordon / uncordon、`kubectl exec` | Node の変更、`pods/exec` サブリソース |
+| cleanup | すべて削除（`--keep` で省略） | delete、Namespace の終了処理 |
+
+フェーズの間には 30 秒（`PAUSE`）の間隔を空けて、タイムライン上で区別しやすくしています。
+
+## ファイル構成
+
+```
+test/aks-e2e/
+├── README.md          この説明
+├── CHECKLIST.md       確認項目と手順（PR ごとの前提と対応）
+├── infra/
+│   ├── main.bicep     サブスクリプションスコープ。リソースグループを作ってモジュールを呼ぶ
+│   └── resources.bicep AKS、ワークスペース 2 つ、ストレージ、診断設定 2 つ
+├── manifests/         サンプルアプリと、わざと失敗させるワークロード
+├── kql/               確認用の KQL（{FROM} などのプレースホルダは collect.sh が埋める）
+├── scripts/
+│   ├── up.sh          作成
+│   ├── workload.sh    監査イベントを起こす
+│   ├── collect.sh     確認クエリと書き出し
+│   └── down.sh        削除
+└── out/               生成物（git 管理外）。監査ログには機密情報が含まれ得るので共有しないこと
+```
+
+## 注意
+
+- このキットのコードは実際の Azure 環境ではまだ実行していません。最初の実行で出たエラーは CHECKLIST.md の結果欄に書いておいてください。
+- 監査ログにはリクエスト・レスポンス本文が含まれます。`out/` の中身はそのまま共有しないでください。
+- `down.sh` はワークスペースを `--force` で完全に削除します。ソフト削除のまま同じ名前で作り直すと、前回のログが復活して検証結果が混ざるためです。

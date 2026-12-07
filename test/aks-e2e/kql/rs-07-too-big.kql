@@ -1,0 +1,12 @@
+// [rs] Where "skipped-too-big-size-object" appears and how large the stored objects are.
+// workload.sh creates configmaps big-12000 (~16KB) ... big-520000 (~690KB).
+{TABLE}
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| extend requestSkipped = tostring(RequestObject) == "skipped-too-big-size-object",
+         responseSkipped = tostring(ResponseObject) == "skipped-too-big-size-object",
+         requestLen = strlen(tostring(RequestObject)),
+         responseLen = strlen(tostring(ResponseObject))
+| where RequestUri has "/configmaps/big-" or requestSkipped or responseSkipped
+| where Stage == "ResponseComplete"
+| project StageReceivedTime, Verb, RequestUri, Level, requestSkipped, responseSkipped, requestLen, responseLen
+| order by StageReceivedTime asc

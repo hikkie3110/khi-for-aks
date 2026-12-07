@@ -1,0 +1,9 @@
+// [diag] The KQL that PR #2 sends for AzureDiagnostics:{CATEGORY}. Keep in sync with kql.go.
+AzureDiagnostics
+| where TimeGenerated >= datetime({FROM}) and TimeGenerated < datetime({TO})
+| where Category == "{CATEGORY}"
+| where _ResourceId endswith "{CLUSTER_SUFFIX}"
+| extend AuditEvent = parse_json(log_s)
+| where tostring(AuditEvent.stage) == "ResponseComplete"
+| where tostring(AuditEvent.verb) !in ("get", "list", "watch")
+| project AuditLog = log_s

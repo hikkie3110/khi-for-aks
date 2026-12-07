@@ -1,0 +1,6 @@
+// [rs] A few raw rows of {TABLE} for the sample deployment, to eyeball values.
+{TABLE}
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| where RequestUri has "/namespaces/khi-e2e/deployments/web"
+| where Stage == "ResponseComplete"
+| take 3

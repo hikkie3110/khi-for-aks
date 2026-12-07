@@ -1,0 +1,5 @@
+// Raw AzureDiagnostics rows for the PR #3 upload test.
+AzureDiagnostics
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| where Category in~ ("kube-audit", "kube-audit-admin")
+| where _ResourceId =~ "{AKS_ID}"

@@ -1,0 +1,5 @@
+// [rs / diag] Ingested volume (MB) per table in the last day, to estimate cost.
+Usage
+| where TimeGenerated > ago(1d)
+| where DataType in ("AKSAudit", "AKSAuditAdmin", "AzureDiagnostics")
+| summarize MB = round(sum(Quantity), 2) by DataType

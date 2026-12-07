@@ -1,0 +1,23 @@
+// [rs + diag] Same events in AKSAuditAdmin (resource-specific) and AzureDiagnostics.log_s?
+// Field values are compared as JSON text, so a mismatch can also mean only a different key order:
+// look at cross-02 before concluding.
+let rs = AKSAuditAdmin
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| project AuditId, Stage, rsStage = StageReceivedTime, rsReq = RequestReceivedTime,
+          rsObjectRef = todynamic(ObjectRef), rsUser = todynamic(User), rsStatus = todynamic(ResponseStatus);
+let diag = workspace("{DIAG_WS_GUID}").AzureDiagnostics
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| where Category == "kube-audit-admin"
+| extend e = parse_json(log_s)
+| project dAuditId = tostring(e.auditID), dStage = tostring(e.stage), dStageTime = todatetime(e.stageTimestamp),
+          dReq = todatetime(e.requestReceivedTimestamp), dObjectRef = e.objectRef, dUser = e.user, dStatus = e.responseStatus;
+rs
+| join kind=fullouter diag on $left.AuditId == $right.dAuditId, $left.Stage == $right.dStage
+| extend inRs = isnotempty(AuditId), inDiag = isnotempty(dAuditId)
+| summarize total = count(), both = countif(inRs and inDiag),
+            onlyResourceSpecific = countif(inRs and not(inDiag)), onlyAzureDiagnostics = countif(inDiag and not(inRs)),
+            stageTimeMismatch = countif(inRs and inDiag and rsStage != dStageTime),
+            requestTimeMismatch = countif(inRs and inDiag and rsReq != dReq),
+            objectRefMismatch = countif(inRs and inDiag and (tostring(rsObjectRef.namespace) != tostring(dObjectRef.namespace) or tostring(rsObjectRef.name) != tostring(dObjectRef.name) or tostring(rsObjectRef.resource) != tostring(dObjectRef.resource))),
+            userMismatch = countif(inRs and inDiag and tostring(rsUser.username) != tostring(dUser.username)),
+            statusCodeMismatch = countif(inRs and inDiag and toint(rsStatus.code) != toint(dStatus.code))

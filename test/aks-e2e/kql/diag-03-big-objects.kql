@@ -1,0 +1,11 @@
+// [diag] The large configmap events in AzureDiagnostics: cut off, or replaced by skipped-too-big-size-object?
+AzureDiagnostics
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| where Category in~ ("kube-audit", "kube-audit-admin")
+| where log_s has "/configmaps/big-"
+| extend e = parse_json(log_s)
+| project TimeGenerated, Category, len = strlen(log_s), parsedOk = isnotempty(tostring(e.auditID)),
+          stage = tostring(e.stage), verb = tostring(e.verb), requestURI = tostring(e.requestURI),
+          hasSkippedMarker = log_s has "skipped-too-big-size-object",
+          head = substring(log_s, 0, 200)
+| order by TimeGenerated asc
