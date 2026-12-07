@@ -49,16 +49,24 @@ WAIT_TIMEOUT_MIN="${WAIT_TIMEOUT_MIN:-45}"
 KHI_BASE="${KHI_BASE:-origin/main}"
 KHI_PR_BRANCHES="${KHI_PR_BRANCHES:-origin/claude/project-thread-1obf3n origin/claude/project-thread-n2abbh}"
 
-if [[ "${DOWN}" == "true" ]]; then
-  trap 'log "tearing down (--down)"; "${SCRIPTS}/down.sh" -y || warn "down.sh failed; delete the resource group yourself"' EXIT
-fi
-
 step() { echo; log "##### $*"; }
+
+arm_teardown() {
+  if [[ "${DOWN}" == "true" ]]; then
+    trap 'log "tearing down (--down)"; "${SCRIPTS}/down.sh" -y || warn "down.sh failed; delete the resource group yourself"' EXIT
+  fi
+}
 
 # --- 1. environment and workload ------------------------------------------------
 if [[ "${UP}" == "true" ]]; then
   step "1/6 creating the environment"
+  # Arm the --down teardown only after up.sh accepts this attempt, so a rejected
+  # attempt never deletes the environment that is already recorded.
+  "${SCRIPTS}/up.sh" --preflight
+  arm_teardown
   "${SCRIPTS}/up.sh"
+else
+  arm_teardown
 fi
 load_env
 

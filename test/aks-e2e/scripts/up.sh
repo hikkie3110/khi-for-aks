@@ -15,7 +15,8 @@
 
 # Creates the disposable AKS verification environment and writes out/env.sh.
 #
-# Usage: scripts/up.sh
+# Usage: scripts/up.sh [--preflight]
+#   --preflight  only check that no other environment is recorded, then exit
 # Environment variables (all optional):
 #   PREFIX=khi-e2e  LOCATION=japaneast  NODE_VM_SIZE=Standard_D4s_v5  NODE_COUNT=1
 #   K8S_VERSION=""  ENABLE_KUBE_AUDIT=true  DAILY_QUOTA_GB=2
@@ -32,22 +33,30 @@ ENABLE_KUBE_AUDIT="${ENABLE_KUBE_AUDIT:-true}"
 DAILY_QUOTA_GB="${DAILY_QUOTA_GB:-2}"
 DEPLOYMENT_NAME="${PREFIX}-$(date -u +%Y%m%d%H%M%S)"
 
-# One recorded environment at a time: down.sh deletes what env.sh / teardown.sh name,
-# so creating a second one with another prefix could make it delete the wrong one.
-for record in "${ENV_FILE}" "${TEARDOWN_FILE}"; do
-  if [[ -f "${record}" ]]; then
-    recorded_prefix="$(sed -n "s/^export PREFIX='\(.*\)'$/\1/p" "${record}")"
-    if [[ "${recorded_prefix}" != "${PREFIX}" ]]; then
-      die "${record} records environment '${recorded_prefix}'. Run scripts/down.sh for it first (or use PREFIX=${recorded_prefix})."
-    fi
-  fi
-done
-
 if [[ -n "${AZURE_SUBSCRIPTION_ID:-}" ]]; then
   az account set --subscription "${AZURE_SUBSCRIPTION_ID}"
 fi
 SUBSCRIPTION_ID="$(az account show --query id -o tsv)" || die "run 'az login' first"
 log "subscription: $(az account show --query name -o tsv) (${SUBSCRIPTION_ID})"
+
+# One recorded environment at a time: down.sh deletes what env.sh / teardown.sh name,
+# so creating another one (other prefix or other subscription) could make it delete
+# the wrong one or overwrite the record of one that still exists.
+record_value() { sed -n "s/^export $1='\(.*\)'$/\1/p" "$2"; }
+for record in "${ENV_FILE}" "${TEARDOWN_FILE}"; do
+  if [[ -f "${record}" ]]; then
+    recorded_prefix="$(record_value PREFIX "${record}")"
+    recorded_sub="$(record_value SUBSCRIPTION_ID "${record}")"
+    if [[ "${recorded_prefix}" != "${PREFIX}" || "${recorded_sub}" != "${SUBSCRIPTION_ID}" ]]; then
+      die "${record} records environment '${recorded_prefix}' in subscription ${recorded_sub}. Run scripts/down.sh for it first, or reuse that prefix and subscription."
+    fi
+  fi
+done
+
+if [[ "${1:-}" == "--preflight" ]]; then
+  log "preflight OK: no other environment is recorded"
+  exit 0
+fi
 
 if az group show -n "${PREFIX}-rg" >/dev/null 2>&1; then
   warn "resource group ${PREFIX}-rg already exists. The deployment updates it in place."
