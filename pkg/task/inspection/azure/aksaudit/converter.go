@@ -101,6 +101,37 @@ func ConvertAKSAuditLogFile(data []byte) (*ConvertResult, error) {
 	return c.result, nil
 }
 
+// ConvertAKSAuditTableRow converts a row of the AKSAudit or AKSAuditAdmin table, keyed by column names, into a kube-apiserver audit event.
+// Dynamic columns can be objects or JSON strings. The result can be serialized with encoding/json.
+func ConvertAKSAuditTableRow(row map[string]any) map[string]any {
+	event := map[string]any{
+		"kind":       "Event",
+		"apiVersion": "audit.k8s.io/v1",
+	}
+	truncated := false
+	for _, column := range aksAuditTableColumns {
+		value, skippedTooBig := readAKSAuditTableColumn(row, column.column, column.dynamic)
+		truncated = truncated || skippedTooBig
+		if value != nil {
+			event[column.field] = value
+		}
+	}
+	if _, found := event["stageTimestamp"]; !found {
+		if timeGenerated, ok := row["TimeGenerated"].(string); ok && timeGenerated != "" {
+			event["stageTimestamp"] = timeGenerated
+		}
+	}
+	if truncated {
+		annotations, ok := event["annotations"].(map[string]any)
+		if !ok {
+			annotations = map[string]any{}
+		}
+		annotations[annotationTruncated] = "true"
+		event["annotations"] = annotations
+	}
+	return event
+}
+
 func (c *converter) visit(value any) error {
 	switch v := value.(type) {
 	case []any:
@@ -141,7 +172,7 @@ func (c *converter) visitObject(obj map[string]any) error {
 		return c.visitEmbeddedEvent(logBody)
 	}
 	if _, ok := obj["AuditId"]; ok {
-		return c.emit(convertAKSAuditTableRow(obj))
+		return c.emit(ConvertAKSAuditTableRow(obj))
 	}
 	c.result.SkippedRecords++
 	return nil
@@ -222,36 +253,6 @@ func isAuditCategory(obj map[string]any) bool {
 	}
 	category = strings.ToLower(category)
 	return category == categoryKubeAudit || category == categoryKubeAuditAdmin
-}
-
-// convertAKSAuditTableRow converts a row of the AKSAudit or AKSAuditAdmin table into a kube-apiserver audit event.
-func convertAKSAuditTableRow(row map[string]any) map[string]any {
-	event := map[string]any{
-		"kind":       "Event",
-		"apiVersion": "audit.k8s.io/v1",
-	}
-	truncated := false
-	for _, column := range aksAuditTableColumns {
-		value, skippedTooBig := readAKSAuditTableColumn(row, column.column, column.dynamic)
-		truncated = truncated || skippedTooBig
-		if value != nil {
-			event[column.field] = value
-		}
-	}
-	if _, found := event["stageTimestamp"]; !found {
-		if timeGenerated, ok := row["TimeGenerated"].(string); ok && timeGenerated != "" {
-			event["stageTimestamp"] = timeGenerated
-		}
-	}
-	if truncated {
-		annotations, ok := event["annotations"].(map[string]any)
-		if !ok {
-			annotations = map[string]any{}
-		}
-		annotations[annotationTruncated] = "true"
-		event["annotations"] = annotations
-	}
-	return event
 }
 
 // queryAPIColumnNames returns the column names of a table in a Log Analytics query REST API response.
