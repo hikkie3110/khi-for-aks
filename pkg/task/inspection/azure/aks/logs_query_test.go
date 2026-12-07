@@ -43,6 +43,39 @@ func TestExtractAuditLogJSONs(t *testing.T) {
 			}}},
 			want: []string{`{"objectRef":{"name":null},"verb":"create"}`},
 		},
+		// A skipped response body is removed and the log is marked as truncated, keeping existing annotations.
+		{
+			name: "skipped response",
+			results: azlogs.QueryResults{Tables: []azlogs.Table{{
+				Columns: []azlogs.Column{{Name: &auditLogColumn}},
+				Rows: []azlogs.Row{
+					{`{"verb":"update","requestObject":{"kind":"Pod"},"responseObject":"skipped-too-big-size-object","annotations":{"a":"b"}}`},
+				},
+			}}},
+			want: []string{`{"annotations":{"a":"b","audit.k8s.io/truncated":"true"},"requestObject":{"kind":"Pod"},"verb":"update"}`},
+		},
+		// A skipped request body with a full response body only drops the request body.
+		{
+			name: "skipped request with response",
+			results: azlogs.QueryResults{Tables: []azlogs.Table{{
+				Columns: []azlogs.Column{{Name: &auditLogColumn}},
+				Rows: []azlogs.Row{
+					{`{"verb":"update","requestObject":"skipped-too-big-size-object","responseObject":{"kind":"Pod"}}`},
+				},
+			}}},
+			want: []string{`{"responseObject":{"kind":"Pod"},"verb":"update"}`},
+		},
+		// A skipped request body without a response body marks the log as truncated.
+		{
+			name: "skipped request without response",
+			results: azlogs.QueryResults{Tables: []azlogs.Table{{
+				Columns: []azlogs.Column{{Name: &auditLogColumn}},
+				Rows: []azlogs.Row{
+					{`{"verb":"patch","requestObject":"skipped-too-big-size-object"}`},
+				},
+			}}},
+			want: []string{`{"annotations":{"audit.k8s.io/truncated":"true"},"verb":"patch"}`},
+		},
 		// Missing AuditLog column is an error.
 		{
 			name: "missing column",

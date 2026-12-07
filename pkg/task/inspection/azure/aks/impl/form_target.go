@@ -79,7 +79,7 @@ var inputSourceTableTask = formtask.DefineTextForm(
 	azureaks.InputSourceTableTaskID,
 	priorityForResourceIdentifierGroup+3000,
 	"Audit log table",
-	"The table storing kube-apiserver audit logs. Use `AKSAuditAdmin` or `AKSAudit` for the resource-specific destination mode, or `AzureDiagnostics:kube-audit-admin` / `AzureDiagnostics:kube-audit` for the Azure diagnostics mode. `*Admin` variants exclude get/list events and are cheaper to query.",
+	"The table storing kube-apiserver audit logs. Use `AKSAuditAdmin` or `AKSAudit` for the resource-specific destination mode, or `AzureDiagnostics:kube-audit-admin` / `AzureDiagnostics:kube-audit` for the Azure diagnostics mode. `*Admin` variants exclude get/list events and are cheaper to query. The table must use the Analytics plan (Basic and Auxiliary plans are not supported yet).",
 	func(b *coretask.Binder) formtask.TextFormSpec[azureaks.SourceTable] {
 		suggestions := make([]string, 0, len(azureaks.AllSourceTables))
 		for _, table := range azureaks.AllSourceTables {

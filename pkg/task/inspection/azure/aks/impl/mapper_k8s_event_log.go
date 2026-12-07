@@ -81,20 +81,24 @@ type aksEventTimelineMapper struct {
 
 // ProcessLogByGroup implements inspectiontaskbase.TimelineMapper.
 func (m *aksEventTimelineMapper) ProcessLogByGroup(ctx context.Context, l *log.Log, _ struct{}) (*khifilev6.TimelineChangeSet, struct{}, error) {
+	cs, err := mapAKSEventLog(ctx, l, m.finder.Get(ctx))
+	return cs, struct{}{}, err
+}
+
+func mapAKSEventLog(ctx context.Context, l *log.Log, finder patternfinder.PatternFinder[*k8saudit.ResourceIdentity]) (*khifilev6.TimelineChangeSet, error) {
 	event, err := ossk8s.ExtractOSSK8sEvent(l.NodeReader)
 	if err != nil {
-		return nil, struct{}{}, fmt.Errorf("failed to get k8s event fieldset: %w", err)
+		return nil, fmt.Errorf("failed to get k8s event fieldset: %w", err)
 	}
 	cs := khifilev6.NewTimelineChangeSet(l)
 	cs.AddEvent(k8saudit.MustResourceTimeline(ctx, "cluster", event.ResourceIdentity()))
-	finder := m.finder.Get(ctx)
 	if event.Message != "" && finder != nil {
 		matches := patternfinder.FindAllWithStarterRunes(event.Message, finder, true, k8saudit.EventMessageUIDStarterRunes...)
 		for _, match := range matches {
 			cs.AddEvent(k8saudit.MustResourceTimeline(ctx, "cluster", match.Value))
 		}
 	}
-	return cs, struct{}{}, nil
+	return cs, nil
 }
 
 func processAKSEventLog(l *log.Log, finder patternfinder.PatternFinder[*k8saudit.ResourceIdentity]) (*khifilev6.LogChangeSet, error) {

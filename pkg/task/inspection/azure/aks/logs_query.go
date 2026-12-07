@@ -22,6 +22,13 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/monitor/query/azlogs"
 )
 
+const (
+	// skippedBodySentinel is the value AKS stores in RequestObject / ResponseObject instead of an oversized body.
+	skippedBodySentinel = "skipped-too-big-size-object"
+	// truncatedAnnotationKey is the audit annotation kube-apiserver sets on truncated audit events.
+	truncatedAnnotationKey = "audit.k8s.io/truncated"
+)
+
 var _ LogsQueryClient = (*azlogs.Client)(nil)
 
 // LogsQueryClient is the subset of azlogs.Client used by the AKS inspection.
@@ -74,5 +81,44 @@ func normalizeAuditLogCell(cell any) ([]byte, error) {
 			delete(fields, key)
 		}
 	}
+	if err := replaceSkippedBodies(fields); err != nil {
+		return nil, err
+	}
 	return json.Marshal(fields)
+}
+
+// replaceSkippedBodies removes request/response bodies that AKS replaced with skippedBodySentinel.
+// When the response body is unavailable as a result, the log is marked as truncated so that the
+// manifest generator keeps the previous revision instead of treating the request as a complete manifest.
+func replaceSkippedBodies(fields map[string]json.RawMessage) error {
+	requestSkipped := isSkippedBody(fields["requestObject"])
+	responseSkipped := isSkippedBody(fields["responseObject"])
+	if requestSkipped {
+		delete(fields, "requestObject")
+	}
+	if responseSkipped {
+		delete(fields, "responseObject")
+	}
+	_, hasResponse := fields["responseObject"]
+	if !responseSkipped && (!requestSkipped || hasResponse) {
+		return nil
+	}
+	annotations := map[string]json.RawMessage{}
+	if raw, found := fields["annotations"]; found {
+		if err := json.Unmarshal(raw, &annotations); err != nil {
+			return fmt.Errorf("failed to parse annotations of an audit log: %w", err)
+		}
+	}
+	annotations[truncatedAnnotationKey] = json.RawMessage(`"true"`)
+	marshaled, err := json.Marshal(annotations)
+	if err != nil {
+		return err
+	}
+	fields["annotations"] = marshaled
+	return nil
+}
+
+func isSkippedBody(raw json.RawMessage) bool {
+	var text string
+	return raw != nil && json.Unmarshal(raw, &text) == nil && text == skippedBodySentinel
 }

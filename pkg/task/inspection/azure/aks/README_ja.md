@@ -7,6 +7,7 @@ Azure Log Analytics ワークスペースから直接取得し、共通の `comm
 
 - AKS クラスタの診断設定で `kube-audit` または `kube-audit-admin` を Log Analytics ワークスペースに送信していること。
 - KHI を実行するマシンが `DefaultAzureCredential`（環境変数、ワークロード ID、マネージド ID、`az login`）で Azure のトークンを取得できること。
+- 監査ログのテーブルが Analytics テーブルプランであること。Basic / Auxiliary プランは `/search` API にしか対応しておらず、このモジュールはまだそれを呼び出しません。
 - その ID がワークスペースに対して `Log Analytics Reader`（または `Microsoft.OperationalInsights/workspaces/query/read` を含むロール）を持つこと。
 
 ## フォーム

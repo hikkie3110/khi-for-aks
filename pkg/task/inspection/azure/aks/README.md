@@ -8,6 +8,7 @@ directly from an Azure Log Analytics workspace and feeds them to the shared `com
 - The AKS cluster has a diagnostic setting sending `kube-audit` or `kube-audit-admin` to a Log Analytics workspace.
 - The machine running KHI can get an Azure token with `DefaultAzureCredential`
   (environment variables, workload identity, managed identity, or `az login`).
+- The audit table uses the Analytics table plan. Basic and Auxiliary plans only support the `/search` API, which this module does not call yet.
 - The identity has `Log Analytics Reader` (or any role with `Microsoft.OperationalInsights/workspaces/query/read`) on the workspace.
 
 ## Form
