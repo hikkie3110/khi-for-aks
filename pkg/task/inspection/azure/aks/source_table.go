@@ -19,11 +19,6 @@ import (
 	"strings"
 )
 
-// SourceTable identifies the Log Analytics table (and category) holding kube-apiserver audit logs of AKS.
-// AKS diagnostic settings write logs either to resource-specific tables (AKSAudit, AKSAuditAdmin)
-// or to the legacy AzureDiagnostics table depending on the destination table mode.
-type SourceTable string
-
 const (
 	// SourceTableAKSAuditAdmin is the resource-specific table without get/list audit events.
 	SourceTableAKSAuditAdmin SourceTable = "AKSAuditAdmin"
@@ -42,6 +37,11 @@ var AllSourceTables = []SourceTable{
 	SourceTableAzureDiagnosticsKubeAuditAdmin,
 	SourceTableAzureDiagnosticsKubeAudit,
 }
+
+// SourceTable identifies the Log Analytics table (and category) holding kube-apiserver audit logs of AKS.
+// AKS diagnostic settings write logs either to resource-specific tables (AKSAudit, AKSAuditAdmin)
+// or to the legacy AzureDiagnostics table depending on the destination table mode.
+type SourceTable string
 
 // ParseSourceTable converts a user input into a SourceTable.
 func ParseSourceTable(value string) (SourceTable, error) {

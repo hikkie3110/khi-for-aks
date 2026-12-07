@@ -22,13 +22,13 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/monitor/query/azlogs"
 )
 
+var _ LogsQueryClient = (*azlogs.Client)(nil)
+
 // LogsQueryClient is the subset of azlogs.Client used by the AKS inspection.
 type LogsQueryClient interface {
 	// QueryWorkspace runs a KQL query against a Log Analytics workspace.
 	QueryWorkspace(ctx context.Context, workspaceID string, body azlogs.QueryBody, options *azlogs.QueryWorkspaceOptions) (azlogs.QueryWorkspaceResponse, error)
 }
-
-var _ LogsQueryClient = (*azlogs.Client)(nil)
 
 // ExtractAuditLogJSONs returns the audit event JSONs held in the AuditLog column of the query result.
 // Top level null fields are removed because resource-specific tables return null for absent columns,
