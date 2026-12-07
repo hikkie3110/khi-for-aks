@@ -104,14 +104,13 @@ func ConvertAKSAuditLogFile(data []byte) (*ConvertResult, error) {
 // ConvertAKSAuditTableRow converts a row of the AKSAudit or AKSAuditAdmin table, keyed by column names, into a kube-apiserver audit event.
 // Dynamic columns can be objects or JSON strings. The result can be serialized with encoding/json.
 func ConvertAKSAuditTableRow(row map[string]any) map[string]any {
-	event := map[string]any{
-		"kind":       "Event",
-		"apiVersion": "audit.k8s.io/v1",
-	}
-	truncated := false
+	event := map[string]any{}
+	skippedColumns := map[string]bool{}
 	for _, column := range aksAuditTableColumns {
 		value, skippedTooBig := readAKSAuditTableColumn(row, column.column, column.dynamic)
-		truncated = truncated || skippedTooBig
+		if skippedTooBig {
+			skippedColumns[column.column] = true
+		}
 		if value != nil {
 			event[column.field] = value
 		}
@@ -121,7 +120,7 @@ func ConvertAKSAuditTableRow(row map[string]any) map[string]any {
 			event["stageTimestamp"] = timeGenerated
 		}
 	}
-	if truncated {
+	if isManifestBodyMissing(event, skippedColumns) {
 		annotations, ok := event["annotations"].(map[string]any)
 		if !ok {
 			annotations = map[string]any{}
@@ -129,6 +128,7 @@ func ConvertAKSAuditTableRow(row map[string]any) map[string]any {
 		annotations[annotationTruncated] = "true"
 		event["annotations"] = annotations
 	}
+	fillAuditEventType(event)
 	return event
 }
 
@@ -227,6 +227,7 @@ func (c *converter) visitEmbeddedEvent(body string) error {
 }
 
 func (c *converter) emit(event map[string]any) error {
+	fillAuditEventType(event)
 	serialized, err := json.Marshal(event)
 	if err != nil {
 		return fmt.Errorf("failed to serialize an audit event: %w", err)
@@ -300,4 +301,30 @@ func parseDynamicString(text string) any {
 		return text
 	}
 	return parsed
+}
+
+// fillAuditEventType sets kind and apiVersion of an audit event when they are missing, because the shared audit log filters require kind == "Event".
+func fillAuditEventType(event map[string]any) {
+	if _, found := event["kind"]; !found {
+		event["kind"] = "Event"
+	}
+	if _, found := event["apiVersion"]; !found {
+		event["apiVersion"] = "audit.k8s.io/v1"
+	}
+}
+
+// isManifestBodyMissing returns true when AKS omitted the object that the shared manifest generator would read the resource from.
+// The generator reads responseObject, and reads requestObject only when the response is missing or a Status.
+func isManifestBodyMissing(event map[string]any, skippedColumns map[string]bool) bool {
+	if skippedColumns["ResponseObject"] {
+		return true
+	}
+	if !skippedColumns["RequestObject"] {
+		return false
+	}
+	response, ok := event["responseObject"].(map[string]any)
+	if !ok {
+		return true
+	}
+	return response["apiVersion"] == "v1" && response["kind"] == "Status"
 }

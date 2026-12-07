@@ -82,6 +82,26 @@ func TestConvertAKSAuditLogFile(t *testing.T) {
 				},
 			},
 		},
+		// An oversized request does not mark the event as truncated when the response holds the resource.
+		{
+			desc:  "too big request with intact response is not truncated",
+			input: `{"AuditId":"id-1","Stage":"ResponseComplete","Verb":"update","RequestObject":"skipped-too-big-size-object","ResponseObject":{"apiVersion":"v1","kind":"ConfigMap"},"StageReceivedTime":"2026-12-01T10:00:00Z"}`,
+			want: convertedFile{
+				Events: []string{
+					`{"apiVersion":"audit.k8s.io/v1","auditID":"id-1","kind":"Event","responseObject":{"apiVersion":"v1","kind":"ConfigMap"},"stage":"ResponseComplete","stageTimestamp":"2026-12-01T10:00:00Z","verb":"update"}`,
+				},
+			},
+		},
+		// An oversized request marks the event as truncated when the response is a Status, because the resource would be read from the request.
+		{
+			desc:  "too big request with Status response is truncated",
+			input: `{"AuditId":"id-1","Stage":"ResponseComplete","Verb":"patch","RequestObject":"skipped-too-big-size-object","ResponseObject":{"apiVersion":"v1","kind":"Status"},"StageReceivedTime":"2026-12-01T10:00:00Z"}`,
+			want: convertedFile{
+				Events: []string{
+					`{"annotations":{"audit.k8s.io/truncated":"true"},"apiVersion":"audit.k8s.io/v1","auditID":"id-1","kind":"Event","responseObject":{"apiVersion":"v1","kind":"Status"},"stage":"ResponseComplete","stageTimestamp":"2026-12-01T10:00:00Z","verb":"patch"}`,
+				},
+			},
+		},
 		// The table format of the Log Analytics query REST API is read by its column names.
 		{
 			desc: "Log Analytics query API tables",
@@ -102,21 +122,21 @@ func TestConvertAKSAuditLogFile(t *testing.T) {
 {"Category":"kube-audit-admin","log_s":"not json"}`,
 			want: convertedFile{
 				Events: []string{
-					`{"auditID":"id-1","kind":"Event","responseStatus":{"code":200},"stage":"ResponseComplete"}`,
+					`{"apiVersion":"audit.k8s.io/v1","auditID":"id-1","kind":"Event","responseStatus":{"code":200},"stage":"ResponseComplete"}`,
 				},
 				SkippedRecords: 2,
 			},
 		},
-		// Diagnostic setting archives in a storage account wrap records holding the audit event in properties.log.
+		// Diagnostic setting archives wrap records holding the audit event in properties.log, and a missing kind is filled for the shared filters.
 		{
 			desc: "diagnostic setting archive records",
 			input: `{"records":[
-  {"time":"2026-12-01T10:00:00Z","category":"kube-audit-admin","operationName":"Microsoft.ContainerService/managedClusters/diagnosticLogs/Read","properties":{"log":"{\"kind\":\"Event\",\"auditID\":\"id-1\",\"stage\":\"ResponseComplete\"}","stream":"stdout","pod":"kube-apiserver-1"}},
+  {"time":"2026-12-01T10:00:00Z","category":"kube-audit-admin","operationName":"Microsoft.ContainerService/managedClusters/diagnosticLogs/Read","properties":{"log":"{\"auditID\":\"id-1\",\"stage\":\"ResponseComplete\"}","stream":"stdout","pod":"kube-apiserver-1"}},
   {"time":"2026-12-01T10:00:00Z","category":"guard","properties":{"log":"guard log"}}
 ]}`,
 			want: convertedFile{
 				Events: []string{
-					`{"auditID":"id-1","kind":"Event","stage":"ResponseComplete"}`,
+					`{"apiVersion":"audit.k8s.io/v1","auditID":"id-1","kind":"Event","stage":"ResponseComplete"}`,
 				},
 				SkippedRecords: 1,
 			},

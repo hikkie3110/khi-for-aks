@@ -69,6 +69,7 @@ var auditLogFileReaderTask = inspectiontaskbase.DefineInspectionTask(
 			blockStore := structured.NewDefaultLazyJSONBlockStore()
 			builder := blockStore.NewBuilder(100, 256*1024)
 			var logs []*log.Log
+			invalidTimestamps := 0
 			err = progress.ForEach(ctx, converted.Events, func(i int, event []byte) error {
 				node := builder.Add(event)
 				nodeReader := structured.NewNodeReader(node)
@@ -76,7 +77,12 @@ var auditLogFileReaderTask = inspectiontaskbase.DefineInspectionTask(
 				if nodeReader.ReadStringOrDefault(pathStage, "") != "ResponseComplete" {
 					return nil
 				}
-				ts, _ := nodeReader.ReadTimestamp(pathStageTimestamp)
+				ts, err := nodeReader.ReadTimestamp(pathStageTimestamp)
+				if err != nil {
+					// An event without a valid time would move the start of the inspection range to year 1.
+					invalidTimestamps++
+					return nil
+				}
 				logs = append(logs, log.NewLogWithTimestamp(idGen, nodeReader, ts))
 				return nil
 			}, progress.WithUnit("events"))
@@ -84,6 +90,9 @@ var auditLogFileReaderTask = inspectiontaskbase.DefineInspectionTask(
 				return nil, err
 			}
 			builder.Flush()
+			if invalidTimestamps > 0 {
+				slog.WarnContext(ctx, "Skipped audit events without a valid stageTimestamp", "count", invalidTimestamps)
+			}
 
 			slices.SortFunc(logs, func(a, b *log.Log) int {
 				return a.Timestamp.Compare(b.Timestamp)

@@ -55,13 +55,15 @@ func TestAuditLogFileReaderTask(t *testing.T) {
 			data:     `[{"AuditId":"id-1","Stage":"ResponseComplete","StageReceivedTime":"2026-12-01T10:00:00Z"}]`,
 			want:     nil,
 		},
-		// Formats can be mixed, other stages are dropped and the result is sorted by stage timestamp.
+		// Formats can be mixed, other stages and events without a valid time are dropped, and the result is sorted by stage timestamp.
 		{
 			desc:     "mixed formats are filtered and sorted",
 			taskMode: inspectioncore.TaskModeRun,
 			data: `{"AuditId":"id-table","Stage":"ResponseComplete","StageReceivedTime":"2026-12-01T10:00:05Z"}
 {"AuditId":"id-started","Stage":"ResponseStarted","StageReceivedTime":"2026-12-01T10:00:01Z"}
 {"Category":"kube-audit","log_s":"{\"auditID\":\"id-diag\",\"stage\":\"ResponseComplete\",\"stageTimestamp\":\"2026-12-01T10:00:02Z\"}"}
+{"AuditId":"id-no-time","Stage":"ResponseComplete"}
+{"AuditId":"id-bad-time","Stage":"ResponseComplete","StageReceivedTime":"not-a-time"}
 `,
 			want: []readLog{
 				{AuditID: "id-diag", Timestamp: time.Date(2026, 12, 1, 10, 0, 2, 0, time.UTC)},

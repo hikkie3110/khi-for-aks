@@ -21,7 +21,8 @@ Records whose category is not `kube-audit` or `kube-audit-admin` are skipped. CS
 
 - Column names of `AKSAudit` / `AKSAuditAdmin` follow the [Azure Monitor table reference](https://learn.microsoft.com/azure/azure-monitor/reference/tables/aksauditadmin).
 - `StageReceivedTime` is used as `stageTimestamp`. `TimeGenerated` is used when it is missing.
-- `RequestObject` / `ResponseObject` with the value `skipped-too-big-size-object` are dropped and the event is marked with the `audit.k8s.io/truncated` annotation.
+- `RequestObject` / `ResponseObject` with the value `skipped-too-big-size-object` are dropped. The event is marked with the `audit.k8s.io/truncated` annotation only when the object the manifest is read from is missing (the response, or the request when the response is missing or a `Status`).
+- Events without `kind` / `apiVersion` get `Event` / `audit.k8s.io/v1`. Events without a valid `stageTimestamp` are skipped.
 - Only the `ResponseComplete` stage is used, the same as OSS Kubernetes audit log files.
 - The cluster name on timelines is always `cluster`. A file must contain logs of one cluster.
 - `kube-audit-admin` and `AKSAuditAdmin` exclude `get` and `list` requests, so resources only read during the period may be missing.
