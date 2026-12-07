@@ -135,7 +135,7 @@ TO="2026-12-07T06:00:00Z"     # 調べたい期間の終了 (UTC)
 ```
 
 > [!IMPORTANT]
-> Log Analytics のクエリ API には 1 回で返せる行数・データ量の上限があります（目安として 50 万行 / 約 64 MB。**【未検証】最新の上限は Azure Monitor の「サービスの制限」ドキュメントを確認してください**）。件数が多い場合は `FROM`〜`TO` を短く区切って複数回実行し、出力ファイルを `cat` で結合してください。KHI は読み込み時に時刻順に並べ替えるので、結合順は問いません。
+> Log Analytics のクエリ API には 1 回で返せる行数・データ量の上限があります（目安として 50 万行 / 約 64 MB。**【未検証】最新の上限は Azure Monitor の「サービスの制限」ドキュメントを確認してください**）。件数が多い場合は `FROM`〜`TO` を短く区切って複数回実行し、出力ファイルを `cat` で結合してください。KHI は読み込み時に時刻順に並べ替えるので、結合順は問いません。クエリは `FROM` を含み `TO` を含まない範囲（`>=` と `<`）で絞り込んでいるので、前の回の `TO` を次の回の `FROM` にしても境界のイベントは重複しません（KHI は重複した行を取り除きません）。
 
 ### ルート A: `AKSAuditAdmin` テーブルから組み立て直す
 
@@ -145,7 +145,7 @@ TO="2026-12-07T06:00:00Z"     # 調べたい期間の終了 (UTC)
 
 ```kusto
 AKSAuditAdmin
-| where TimeGenerated between (todatetime("{FROM}") .. todatetime("{TO}"))
+| where TimeGenerated >= todatetime("{FROM}") and TimeGenerated < todatetime("{TO}")
 | where _ResourceId =~ "{AKS_ID}"
 | where Stage == "ResponseComplete"
 | project line = bag_pack(
@@ -186,7 +186,7 @@ az monitor log-analytics query \
 - `kind` と `apiVersion` は列として保存されていないため、固定値で補っています。**`kind: "Event"` が無いと KHI はその行を監査ログとして扱いません。**
 - 【未検証】`ObjectRef` / `User` / `ResponseStatus` などの dynamic 列の中身は、元の監査イベントと同じキー名（`objectRef.namespace`, `objectRef.resource`, `objectRef.apiGroup`, `user.username`, `responseStatus.code` など、camelCase）で保存されていると想定しています。ポータルで `AKSAuditAdmin | take 1` を実行し、中身のキー名を確認してください。もし PascalCase などになっていた場合は、KHI はリソース名や名前空間を読めず `unknown` / `cluster-scope` と表示します。
 - 【未検証】`az monitor log-analytics query` の出力では dynamic 型の列が JSON 文字列として返ることがあるため、`jq` で文字列なら `fromjson` するようにしています。
-- `RequestObject` / `ResponseObject` は大きすぎる場合 `"skipped-too-big-size-object"` という文字列になります。その行はマニフェスト本文なしの表示になります。
+- `RequestObject` / `ResponseObject` は大きすぎる場合 `"skipped-too-big-size-object"` という文字列になり、空の場合は `null` になります。KHI はこれらも「本文あり」として扱うため、そのままだと正しい側の本文が使われなかったり、処理全体が失敗したりします。「4. 整形とアップロード前の確認」の整形手順で取り除いてください。片方だけ取り除かれた場合は、残ったもう片方の本文（リクエストまたはレスポンス）が使われます。
 - `bag_pack()` が使えない古い環境では `pack()` に置き換えてください（同じ動作）。
 - 【未検証】`AKSAuditAdmin` テーブルを **Basic ログ** プランにしている場合、使える KQL やクエリ料金に制約があります。うまく動かない場合は一時的に Analytics プランで試してください。
 
@@ -196,7 +196,7 @@ Azure 診断モードでは、生の監査イベント JSON が `log_s` 列に�
 
 ```bash
 QUERY="AzureDiagnostics
-| where TimeGenerated between (todatetime('$FROM') .. todatetime('$TO'))
+| where TimeGenerated >= todatetime('$FROM') and TimeGenerated < todatetime('$TO')
 | where Category == 'kube-audit-admin'
 | where _ResourceId =~ '$AKS_ID'
 | project log_s"
@@ -212,11 +212,7 @@ az monitor log-analytics query \
 ルート A と違い組み立て直しが不要なので、フィールド名のずれが起きにくいのが利点です。
 
 > [!WARNING]
-> 【未検証】`AzureDiagnostics` テーブルは列あたりのサイズ上限があり、大きな監査イベント（大きな `requestObject` を含むものなど）は `log_s` が途中で切れている可能性があります。切れた行は JSON として不正になり、KHI のアップロード検証で弾かれます。その場合は次のように不正な行を除外してください。
->
-> ```bash
-> jq -c 'fromjson? // empty' -R aks_audit.jsonl > aks_audit.clean.jsonl
-> ```
+> 【未検証】`AzureDiagnostics` テーブルは列あたりのサイズ上限があり、大きな監査イベント（大きな `requestObject` を含むものなど）は `log_s` が途中で切れている可能性があります。切れた行は JSON として不正になり、KHI のアップロード検証で弾かれます。不正な行は「4. 整形とアップロード前の確認」の整形手順で取り除かれます。
 
 ### ルート C: ストレージアカウントの BLOB から取り出す
 
@@ -226,18 +222,28 @@ az monitor log-analytics query \
 insights-logs-kube-audit-admin/resourceId=/SUBSCRIPTIONS/<SUB>/RESOURCEGROUPS/<RG>/PROVIDERS/MICROSOFT.CONTAINERSERVICE/MANAGEDCLUSTERS/<AKS>/y=2026/m=12/d=07/h=01/m=00/PT1H.json
 ```
 
-期間内の BLOB をまとめてダウンロードします。
+対象クラスタの、期間内の BLOB だけをダウンロードします。同じストレージアカウントに複数クラスタのログが入っている場合、他のクラスタの BLOB まで混ざると、KHI はすべてを同じクラスタ名 `cluster` として扱うため、同名リソースの履歴が混ざってしまいます。そのため、パターンは対象クラスタのリソース ID で絞り込み、毎回空のディレクトリにダウンロードします。
 
 ```bash
 SA=<ストレージアカウント名>
-mkdir -p aks-audit-blobs
+# 【未検証】BLOB 名のリソース ID 部分は大文字になっている想定。実際の BLOB 名に合わせて調整する
+AKS_ID_UPPER=$(echo "$AKS_ID" | tr '[:lower:]' '[:upper:]')
+
+rm -rf aks-audit-blobs && mkdir aks-audit-blobs
 
 az storage blob download-batch \
   --account-name "$SA" \
   --auth-mode login \
   --source insights-logs-kube-audit-admin \
   --destination aks-audit-blobs \
-  --pattern "*y=2026/m=12/d=07/*"
+  --pattern "resourceId=${AKS_ID_UPPER}/y=2026/m=12/d=07/*"
+```
+
+何もダウンロードされない場合は、実際の BLOB 名を確認してパターンを合わせてください。
+
+```bash
+az storage blob list --account-name "$SA" --auth-mode login \
+  --container-name insights-logs-kube-audit-admin --num-results 5 --query "[].name" -o tsv
 ```
 
 【未検証】各 BLOB は 1 行 1 レコードの JSON で、生の監査イベントは `properties.log` に**文字列として**入っている想定です（`AzureDiagnostics` の `log_s` に相当）。まず 1 行見て構造を確認してください。
@@ -259,23 +265,40 @@ find aks-audit-blobs -name 'PT1H.json' -print0 \
 
 ---
 
-## 4. アップロード前の確認
+## 4. 整形とアップロード前の確認
 
-KHI に読み込ませる前に、ファイルの中身を軽く確認しておくと問題の切り分けが楽になります。
+### a. 整形する（どのルートでも実行）
+
+どのルートで取り出した場合も、次のコマンドで整形してからアップロードします。
+
+- JSON として不正な行（途中で切れた行など）を除外する
+- `requestObject` / `responseObject` が `"skipped-too-big-size-object"` などの文字列や `null` の場合は、そのフィールドを削除する（オブジェクトと、パッチなどの配列は残す）
+
+```bash
+jq -R -c 'fromjson? // empty
+  | del(.requestObject  | select(type != "object" and type != "array"))
+  | del(.responseObject | select(type != "object" and type != "array"))' \
+  aks_audit.jsonl > aks_audit.clean.jsonl
+```
+
+### b. 確認する
+
+KHI に読み込ませる前に、ファイルの中身を軽く確認しておくと問題の切り分けが楽になります。KHI のアップロード検証は**物理的な 1 行ずつ**を JSON として検証するので、ここでも 1 行ずつ確認します（`jq -c .` は複数行にまたがる JSON も受け付けてしまうため、この確認には使えません）。
 
 ```bash
 # 行数
-wc -l aks_audit.jsonl
+wc -l aks_audit.clean.jsonl
 
-# 不正な JSON 行がないか（何も出なければ OK）
-jq -c . aks_audit.jsonl > /dev/null
+# 1 行ずつ JSON として正しいか（何も出なければ OK。出た場合は行番号を表示）
+jq -R -r 'select(test("\\S")) | input_line_number as $n
+  | select((try fromjson catch null) == null) | "不正な行: \($n)"' aks_audit.clean.jsonl
 
 # KHI が読む行数（stage=ResponseComplete かつ kind=Event かつ get/list/watch 以外）
 jq -c 'select(.stage == "ResponseComplete" and .kind == "Event" and .objectRef != null
-              and (.verb | IN("get","list","watch") | not))' aks_audit.jsonl | wc -l
+              and (.verb | IN("get","list","watch") | not))' aks_audit.clean.jsonl | wc -l
 
 # 1 行の中身を確認（キー名が auditID / objectRef / stageTimestamp などになっているか）
-head -1 aks_audit.jsonl | jq .
+head -1 aks_audit.clean.jsonl | jq .
 ```
 
 3 つ目の数が 0 の場合、KHI のタイムラインには何も表示されません。キー名や `kind` を見直してください。
@@ -299,7 +322,7 @@ docker run --rm -p 127.0.0.1:8080:8080 gcr.io/kubernetes-history-inspector/relea
 
 1. 「New Inspection」をクリックします。
 2. Inspection Type で **「OSS Kubernetes Log Files」** を選びます。
-3. 「Audit Log Files」に `aks_audit.jsonl` をドラッグ＆ドロップ（または Browse で選択）し、「Upload」をクリックします。
+3. 「Audit Log Files」に 整形済みの `aks_audit.clean.jsonl` をドラッグ＆ドロップ（または Browse で選択）し、「Upload」をクリックします。
 4. アップロードの検証が終わったら「Run」をクリックします。
 5. 処理が終わったら「Open」でタイムラインを開きます。
 
@@ -311,10 +334,10 @@ docker run --rm -p 127.0.0.1:8080:8080 gcr.io/kubernetes-history-inspector/relea
 
 | 症状 | 考えられる原因と対処 |
 | --- | --- |
-| アップロード時にエラーになる | 不正な JSON 行がある。「4. アップロード前の確認」で `jq -c .` を実行し、エラー行を除外する |
+| アップロード時にエラーになる | 不正な JSON 行がある。「4. 整形とアップロード前の確認」の整形を実行し、1 行ずつの確認で `不正な行` が出ないことを確かめる |
 | 実行は成功するがタイムラインが空 | `stage` が `ResponseComplete` でない、`kind: "Event"` が無い、`objectRef` が無い、のいずれか。ルート A なら KQL の `bag_pack` を見直す |
-| リソース名が `unknown`、名前空間が `cluster-scope` ばかり | `objectRef` の中のキー名が想定と違う（ルート A の【未検証】項目）。`head -1 aks_audit.jsonl \| jq .objectRef` で確認 |
-| 表示される期間がおかしい | `stageTimestamp` が RFC3339 形式でない。`jq -r .stageTimestamp aks_audit.jsonl \| head` で確認 |
+| リソース名が `unknown`、名前空間が `cluster-scope` ばかり | `objectRef` の中のキー名が想定と違う（ルート A の【未検証】項目）。`head -1 aks_audit.clean.jsonl \| jq .objectRef` で確認 |
+| 表示される期間がおかしい | `stageTimestamp` が RFC3339 形式でない。`jq -r .stageTimestamp aks_audit.clean.jsonl \| head` で確認 |
 | ログが少ない・途中で切れている | クエリ API の上限に達した可能性。期間を区切って複数回取り出して結合する |
 | Pod のコンテナログやノードのログが見えない | このモードは kube-apiserver の監査ログのみが対象。コンテナログ等は対象外 |
 
