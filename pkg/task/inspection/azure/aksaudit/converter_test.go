@@ -102,6 +102,16 @@ func TestConvertAKSAuditLogFile(t *testing.T) {
 				},
 			},
 		},
+		// Placeholders of oversized objects are removed from embedded raw events as well.
+		{
+			desc:  "too big response in AzureDiagnostics log_s is truncated",
+			input: `{"Category":"kube-audit","log_s":"{\"kind\":\"Event\",\"auditID\":\"id-1\",\"stage\":\"ResponseComplete\",\"requestObject\":{\"kind\":\"Pod\"},\"responseObject\":\"skipped-too-big-size-object\"}"}`,
+			want: convertedFile{
+				Events: []string{
+					`{"annotations":{"audit.k8s.io/truncated":"true"},"apiVersion":"audit.k8s.io/v1","auditID":"id-1","kind":"Event","requestObject":{"kind":"Pod"},"stage":"ResponseComplete"}`,
+				},
+			},
+		},
 		// The table format of the Log Analytics query REST API is read by its column names.
 		{
 			desc: "Log Analytics query API tables",

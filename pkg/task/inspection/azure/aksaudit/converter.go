@@ -105,13 +105,8 @@ func ConvertAKSAuditLogFile(data []byte) (*ConvertResult, error) {
 // Dynamic columns can be objects or JSON strings. The result can be serialized with encoding/json.
 func ConvertAKSAuditTableRow(row map[string]any) map[string]any {
 	event := map[string]any{}
-	skippedColumns := map[string]bool{}
 	for _, column := range aksAuditTableColumns {
-		value, skippedTooBig := readAKSAuditTableColumn(row, column.column, column.dynamic)
-		if skippedTooBig {
-			skippedColumns[column.column] = true
-		}
-		if value != nil {
+		if value := readAKSAuditTableColumn(row, column.column, column.dynamic); value != nil {
 			event[column.field] = value
 		}
 	}
@@ -120,15 +115,7 @@ func ConvertAKSAuditTableRow(row map[string]any) map[string]any {
 			event["stageTimestamp"] = timeGenerated
 		}
 	}
-	if isManifestBodyMissing(event, skippedColumns) {
-		annotations, ok := event["annotations"].(map[string]any)
-		if !ok {
-			annotations = map[string]any{}
-		}
-		annotations[annotationTruncated] = "true"
-		event["annotations"] = annotations
-	}
-	fillAuditEventType(event)
+	normalizeAuditEvent(event)
 	return event
 }
 
@@ -227,7 +214,7 @@ func (c *converter) visitEmbeddedEvent(body string) error {
 }
 
 func (c *converter) emit(event map[string]any) error {
-	fillAuditEventType(event)
+	normalizeAuditEvent(event)
 	serialized, err := json.Marshal(event)
 	if err != nil {
 		return fmt.Errorf("failed to serialize an audit event: %w", err)
@@ -269,21 +256,18 @@ func queryAPIColumnNames(table map[string]any) []string {
 }
 
 // readAKSAuditTableColumn returns the value of a column, or nil when the column is missing or empty.
-// The second result is true when AKS omitted the object of the column because it was too large.
-func readAKSAuditTableColumn(row map[string]any, column string, dynamic bool) (any, bool) {
+func readAKSAuditTableColumn(row map[string]any, column string, dynamic bool) any {
 	value := row[column]
 	text, isString := value.(string)
 	switch {
 	case !isString:
-		return value, false
+		return value
 	case text == "":
-		return nil, false
-	case dynamic && text == skippedTooBigObject:
-		return nil, true
+		return nil
 	case dynamic:
-		return parseDynamicString(text), false
+		return parseDynamicString(text)
 	default:
-		return text, false
+		return text
 	}
 }
 
@@ -303,23 +287,45 @@ func parseDynamicString(text string) any {
 	return parsed
 }
 
-// fillAuditEventType sets kind and apiVersion of an audit event when they are missing, because the shared audit log filters require kind == "Event".
-func fillAuditEventType(event map[string]any) {
+// normalizeAuditEvent makes an audit event of any input format usable by the shared audit tasks.
+// It fills kind and apiVersion, which the shared audit log filters require, and removes the placeholders
+// that AKS writes in place of oversized objects, marking the event as truncated when the manifest source is missing.
+func normalizeAuditEvent(event map[string]any) {
 	if _, found := event["kind"]; !found {
 		event["kind"] = "Event"
 	}
 	if _, found := event["apiVersion"]; !found {
 		event["apiVersion"] = "audit.k8s.io/v1"
 	}
+	requestSkipped := removeSkippedObject(event, "requestObject")
+	responseSkipped := removeSkippedObject(event, "responseObject")
+	if !isManifestBodyMissing(event, requestSkipped, responseSkipped) {
+		return
+	}
+	annotations, ok := event["annotations"].(map[string]any)
+	if !ok {
+		annotations = map[string]any{}
+	}
+	annotations[annotationTruncated] = "true"
+	event["annotations"] = annotations
+}
+
+// removeSkippedObject removes the field when it holds the placeholder of an oversized object, and returns true when it did.
+func removeSkippedObject(event map[string]any, field string) bool {
+	if text, ok := event[field].(string); ok && text == skippedTooBigObject {
+		delete(event, field)
+		return true
+	}
+	return false
 }
 
 // isManifestBodyMissing returns true when AKS omitted the object that the shared manifest generator would read the resource from.
 // The generator reads responseObject, and reads requestObject only when the response is missing or a Status.
-func isManifestBodyMissing(event map[string]any, skippedColumns map[string]bool) bool {
-	if skippedColumns["ResponseObject"] {
+func isManifestBodyMissing(event map[string]any, requestSkipped bool, responseSkipped bool) bool {
+	if responseSkipped {
 		return true
 	}
-	if !skippedColumns["RequestObject"] {
+	if !requestSkipped {
 		return false
 	}
 	response, ok := event["responseObject"].(map[string]any)

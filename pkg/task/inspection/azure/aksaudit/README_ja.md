@@ -21,7 +21,7 @@ AKS からエクスポートした kube-apiserver の監査ログを `audit.k8s.
 
 - `AKSAudit` / `AKSAuditAdmin` の列名は [Azure Monitor のテーブルリファレンス](https://learn.microsoft.com/azure/azure-monitor/reference/tables/aksauditadmin) に従います。
 - `stageTimestamp` には `StageReceivedTime` を使い、無い場合は `TimeGenerated` を使います。
-- 値が `skipped-too-big-size-object` の `RequestObject` / `ResponseObject` は捨てます。マニフェストの読み取り元(レスポンス、またはレスポンスが無いか `Status` のときはリクエスト)が欠けたときだけ、イベントに `audit.k8s.io/truncated` アノテーションを付けます。
+- 値が `skipped-too-big-size-object` の `RequestObject` / `ResponseObject`(どの形式でも、生のイベントの `requestObject` / `responseObject` を含む)は捨てます。マニフェストの読み取り元(レスポンス、またはレスポンスが無いか `Status` のときはリクエスト)が欠けたときだけ、イベントに `audit.k8s.io/truncated` アノテーションを付けます。
 - `kind` / `apiVersion` が無いイベントには `Event` / `audit.k8s.io/v1` を補います。有効な `stageTimestamp` が無いイベントは読み飛ばします。
 - OSS Kubernetes の監査ログファイルと同じく、`ResponseComplete` ステージだけを使います。
 - タイムライン上のクラスタ名は常に `cluster` です。1 つのファイルには 1 クラスタ分のログを入れてください。
