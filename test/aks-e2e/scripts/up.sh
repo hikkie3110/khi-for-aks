@@ -32,6 +32,17 @@ ENABLE_KUBE_AUDIT="${ENABLE_KUBE_AUDIT:-true}"
 DAILY_QUOTA_GB="${DAILY_QUOTA_GB:-2}"
 DEPLOYMENT_NAME="${PREFIX}-$(date -u +%Y%m%d%H%M%S)"
 
+# One recorded environment at a time: down.sh deletes what env.sh / teardown.sh name,
+# so creating a second one with another prefix could make it delete the wrong one.
+for record in "${ENV_FILE}" "${TEARDOWN_FILE}"; do
+  if [[ -f "${record}" ]]; then
+    recorded_prefix="$(sed -n "s/^export PREFIX='\(.*\)'$/\1/p" "${record}")"
+    if [[ "${recorded_prefix}" != "${PREFIX}" ]]; then
+      die "${record} records environment '${recorded_prefix}'. Run scripts/down.sh for it first (or use PREFIX=${recorded_prefix})."
+    fi
+  fi
+done
+
 if [[ -n "${AZURE_SUBSCRIPTION_ID:-}" ]]; then
   az account set --subscription "${AZURE_SUBSCRIPTION_ID}"
 fi

@@ -137,6 +137,8 @@ fi
 
 cmd_check() {
   log "window ${FROM} .. ${TO}; cluster suffix ${CLUSTER_SUFFIX}"
+  # Results of an earlier run must not stand in for a query that fails now.
+  rm -f "${CHECK_DIR}"/*.json "${CHECK_DIR}"/*.err
   check usage-rs any-01-usage.kql rs
   check usage-diag any-01-usage.kql diag
   local t c
@@ -183,6 +185,9 @@ jsonl_report() {
 cmd_export() {
   log "window ${FROM} .. ${TO}"
   local t
+  # Exports of an earlier run must not stand in for a query that fails now.
+  # Downloaded blobs stay (download-batch refreshes them); files derived from them are rebuilt.
+  rm -f "${EXPORT_DIR}"/pr1-* "${EXPORT_DIR}"/pr3-* "${EXPORT_DIR}"/blobs-*.all.json
 
   # --- PR #1: JSONL files for the OSS upload mode, made exactly as the guide says.
   if run_cli pr1-route-a.kql rs "${EXPORT_DIR}/pr1-route-a.raw.json"; then

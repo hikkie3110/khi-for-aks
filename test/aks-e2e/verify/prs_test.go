@@ -145,6 +145,9 @@ func TestPR1(t *testing.T) {
 		}
 		stats["B"] = clean
 		c.note("lines=%d, broken JSON lines=%d, readByKHI=%d", raw.Lines, raw.Lines-raw.ValidJSON, clean.ReadByKHI)
+		if raw.ValidJSON != raw.Lines {
+			c.fail("%d log_s lines are not valid JSON (cut off?); the guide's cleaning step drops these events", raw.Lines-raw.ValidJSON)
+		}
 		if clean.ReadByKHI == 0 {
 			c.fail("no line can be read by the OSS mode")
 		}
