@@ -16,7 +16,6 @@ package ossk8s_impl
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/GoogleCloudPlatform/khi/pkg/common/patternfinder"
 	inspectiontaskbase "github.com/GoogleCloudPlatform/khi/pkg/core/inspection/taskbase"
@@ -37,7 +36,7 @@ var ossK8sEventLogIngesterTask = inspectiontaskbase.DefineLogIngesterTask(
 	func(b *coretask.Binder) inspectiontaskbase.LogIngesterFunc {
 		finder := coretask.Use(b, k8saudit.ResourceUIDPatternFinderTaskID.Ref())
 		return func(ctx context.Context, l *log.Log) (*khifilev6.LogChangeSet, error) {
-			return processOSSK8sEventLog(l, finder.Get(ctx))
+			return ossk8s.ProcessOSSK8sEventLog(l, finder.Get(ctx))
 		}
 	},
 )
@@ -83,51 +82,6 @@ type ossK8sEventTimelineMapper struct {
 
 // ProcessLogByGroup maps a single event log to its resource timeline and matches any resource UIDs in the message.
 func (m *ossK8sEventTimelineMapper) ProcessLogByGroup(ctx context.Context, l *log.Log, _ struct{}) (*khifilev6.TimelineChangeSet, struct{}, error) {
-	cs, err := mapOSSK8sEventLog(ctx, l, m.finder.Get(ctx))
+	cs, err := ossk8s.MapOSSK8sEventLog(ctx, l, m.finder.Get(ctx))
 	return cs, struct{}{}, err
-}
-
-// processOSSK8sEventLog sets the log type, timestamp, severity and summary of a Kubernetes event in an OSS audit log.
-// The summary shows the resources that finder resolves from the resource UIDs in the event message.
-func processOSSK8sEventLog(l *log.Log, finder patternfinder.PatternFinder[*k8saudit.ResourceIdentity]) (*khifilev6.LogChangeSet, error) {
-	cs, err := khifilev6.NewLogChangeSet(l)
-	if err != nil {
-		return nil, err
-	}
-	cs.SetLogType(k8saudit.LogTypeEvent)
-	cs.SetTimestamp(l.Timestamp)
-
-	event, err := ossk8s.ExtractOSSK8sEvent(l.NodeReader)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get OSS k8s event fieldset: %w", err)
-	}
-	cs.SetSummary(k8saudit.FormatEventSummary(event.Reason, event.Message, finder))
-	cs.SetSeverity(inspectioncore.SeverityUnknown)
-
-	return cs, nil
-}
-
-// mapOSSK8sEventLog adds an event for a Kubernetes event in an OSS audit log to the timeline of its involved resource
-// and to the timelines of the resources that finder resolves from the resource UIDs in the event message.
-func mapOSSK8sEventLog(ctx context.Context, l *log.Log, finder patternfinder.PatternFinder[*k8saudit.ResourceIdentity]) (*khifilev6.TimelineChangeSet, error) {
-	event, err := ossk8s.ExtractOSSK8sEvent(l.NodeReader)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get OSS k8s event fieldset: %w", err)
-	}
-
-	primaryResourcePath := k8saudit.MustResourceTimeline(ctx, "cluster", event.ResourceIdentity())
-	cs := khifilev6.NewTimelineChangeSet(l)
-	cs.AddEvent(primaryResourcePath)
-
-	if event.Message != "" {
-		if finder != nil {
-			matches := patternfinder.FindAllWithStarterRunes(event.Message, finder, true, k8saudit.EventMessageUIDStarterRunes...)
-			for _, match := range matches {
-				matchedPath := k8saudit.MustResourceTimeline(ctx, "cluster", match.Value)
-				cs.AddEvent(matchedPath)
-			}
-		}
-	}
-
-	return cs, nil
 }
