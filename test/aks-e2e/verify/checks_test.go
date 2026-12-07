@@ -36,7 +36,15 @@ type expectedResource struct {
 	MinRevisions int
 	Deleted      bool // the cleanup phase deletes it (checked only when the workload ran cleanup)
 	Errors       bool // at least one ERROR log is expected on it
+	// FinalStates are the accepted states of the last revision when Deleted is set.
+	// Empty means exactly stateDeleted.
+	FinalStates []string
 }
+
+const (
+	stateDeleted      = "Resource is deleted"
+	stateBeingDeleted = "Resource is being deleted"
+)
 
 var expectedResources = []expectedResource{
 	{Key: "deployment/khi-e2e/web", MinRevisions: 6, Deleted: true},
@@ -48,8 +56,10 @@ var expectedResources = []expectedResource{
 	{Key: "deployment/khi-e2e/bad-image", MinRevisions: 1, Deleted: true},
 	{Key: "pod/khi-e2e/crashloop", MinRevisions: 1, Deleted: true},
 	{Key: "configmap/khi-e2e/big-520000", MinRevisions: 1},
-	{Key: "configmap/khi-e2e/forbidden-cm", Errors: true},
-	{Key: "namespace/cluster-scope/khi-e2e", MinRevisions: 1, Deleted: true},
+	{Key: "configmap/khi-e2e/forbidden-cm", MinRevisions: 1, Errors: true},
+	// The namespace controller removes the namespace after finalization, which may leave
+	// no audit event of the final removal, so "being deleted" is also accepted.
+	{Key: "namespace/cluster-scope/khi-e2e", MinRevisions: 1, Deleted: true, FinalStates: []string{stateDeleted, stateBeingDeleted}},
 }
 
 // workloadRanCleanup reports whether the last workload.sh run included the cleanup phase.
@@ -95,12 +105,12 @@ func assertKHIShowsWorkload(c *check, run *khiRun) {
 		if want.Errors && got.Errors == 0 {
 			c.fail("%s has no ERROR log (the 403 response should be one)", want.Key)
 		}
-		if want.Deleted && cleanup && !containsFold(got.States, "deleted") {
-			c.fail("%s does not end in a deleted state (states: %v)", want.Key, got.States)
+		if want.Deleted && cleanup && !endsDeleted(got, want.FinalStates) {
+			c.fail("%s ends in %q, want %v (states: %v)", want.Key, got.FinalState, acceptedFinalStates(want.FinalStates), got.States)
 		}
 	}
 	if web, ok := s.Resources["deployment/khi-e2e/web"]; ok {
-		c.note("deployment/web: %d revisions, states %v", web.Revisions, web.States)
+		c.note("deployment/web: %d revisions, states %v, final %q", web.Revisions, web.States, web.FinalState)
 	}
 	// Wrong key names inside ObjectRef end up as "unknown" names or everything under cluster-scope.
 	var unknown []string
@@ -118,13 +128,16 @@ func assertKHIShowsWorkload(c *check, run *khiRun) {
 	}
 }
 
-func containsFold(values []string, sub string) bool {
-	for _, v := range values {
-		if strings.Contains(strings.ToLower(v), sub) {
-			return true
-		}
+func acceptedFinalStates(states []string) []string {
+	if len(states) == 0 {
+		return []string{stateDeleted}
 	}
-	return false
+	return states
+}
+
+// endsDeleted reports whether the last revision of the resource is one of the accepted states.
+func endsDeleted(res khiResource, accepted []string) bool {
+	return containsExact(acceptedFinalStates(accepted), res.FinalState)
 }
 
 // assertSameResources compares the khi-e2e resources and revision counts of two KHI results.
@@ -170,7 +183,8 @@ func TestCommon(t *testing.T) {
 	runCheck(t, "C-1", "diagnostic settings", func(c *check) {
 		data, err := os.ReadFile(filepath.Join(outDir(), "diagnostic-settings.json"))
 		if err != nil {
-			c.t.Skipf("diagnostic-settings.json not found: %v", err)
+			c.fail("diagnostic-settings.json not found (written by up.sh): %v", err)
+			return
 		}
 		var settings []struct {
 			Name            string   `json:"name"`

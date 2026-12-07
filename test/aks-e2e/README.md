@@ -13,7 +13,7 @@ IaC は **Bicep** を選びました（Terraform ではありません）。Azur
 | リソース | 名前（既定） | 用途 |
 | --- | --- | --- |
 | リソースグループ | `khi-e2e-rg` | すべてをこの中に作る |
-| AKS | `khi-e2e-aks` | Free ティア、ノード 1 台（`Standard_B2s`）、Azure CNI Overlay |
+| AKS | `khi-e2e-aks` | Free ティア、ノード 1 台（`Standard_D4s_v5`）、Azure CNI Overlay |
 | Log Analytics ワークスペース | `khi-e2e-law-rs` | 診断設定「リソース固有」モード → `AKSAudit` / `AKSAuditAdmin` テーブル |
 | Log Analytics ワークスペース | `khi-e2e-law-diag` | 診断設定「Azure 診断」モード → `AzureDiagnostics` テーブル（`log_s`） |
 | ストレージアカウント | `khie2e<ランダム>` | 同じログの BLOB アーカイブ（`insights-logs-kube-audit(-admin)`） |
@@ -27,7 +27,8 @@ IaC は **Bicep** を選びました（Terraform ではありません）。Azur
 【概算・未検証】東日本リージョン、数時間の利用を想定しています。正確な金額は [Azure 料金計算ツール](https://azure.microsoft.com/pricing/calculator/) で確認してください。
 
 - AKS コントロールプレーン: Free ティアなので無料
-- ノード VM（`Standard_B2s` ×1）+ OS ディスク 30GB + Standard Load Balancer / パブリック IP: 1 時間あたり数十円程度
+- ノード VM（`Standard_D4s_v5` ×1）+ OS ディスク 30GB + Standard Load Balancer / パブリック IP: 1 時間あたり数十円程度。
+  システムノードプールは 4 vCPU 以上が必要で、B シリーズは使えないため、これが最小クラスです（[Microsoft Learn](https://learn.microsoft.com/azure/aks/use-system-pools)）
 - Log Analytics: 取り込み量に比例（GB 単価は数百円）。`kube-audit`（get/list を含む全量）は量が多いので、
   **各ワークスペースに 1 日 2GB の取り込み上限**をかけています（`DAILY_QUOTA_GB` で変更可）
 - ストレージ: ごくわずか
@@ -70,7 +71,7 @@ scripts/verify.sh --up --down     # 全体で 40〜60 分ほど
 cd test/aks-e2e
 
 # 1. 環境を作る（10 分前後）。リージョンや VM サイズは環境変数で変更可
-LOCATION=japaneast NODE_VM_SIZE=Standard_B2s scripts/up.sh
+LOCATION=japaneast NODE_VM_SIZE=Standard_D4s_v5 scripts/up.sh
 
 # 2. サンプルワークロードを流す（15 分前後）。各フェーズの時刻は out/workload-timeline.tsv に残る
 scripts/workload.sh
@@ -97,7 +98,7 @@ scripts/down.sh
 | --- | --- | --- |
 | `PREFIX` | `khi-e2e` | リソース名の接頭辞。複数環境を並べるときに変える |
 | `LOCATION` | `japaneast` | リージョン |
-| `NODE_VM_SIZE` | `Standard_B2s` | リージョンやクォータで使えない場合は `Standard_B2s_v2`、`Standard_D2s_v5` など |
+| `NODE_VM_SIZE` | `Standard_D4s_v5` | システムプールなので 4 vCPU 以上・B シリーズ以外。使えない場合は `Standard_D4as_v5`、`Standard_D4ds_v5` など |
 | `NODE_COUNT` | `1` | ノード数 |
 | `K8S_VERSION` | （空＝既定） | Kubernetes バージョン |
 | `ENABLE_KUBE_AUDIT` | `true` | `kube-audit`（全量）も送るか |

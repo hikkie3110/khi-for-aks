@@ -20,9 +20,24 @@
 source "$(dirname "$0")/common.sh"
 require az
 
-load_env
+if [[ -f "${ENV_FILE}" ]]; then
+  load_env
+elif [[ -f "${TEARDOWN_FILE}" ]]; then
+  # up.sh failed before writing env.sh: fall back to the names it recorded first.
+  # shellcheck source=/dev/null
+  source "${TEARDOWN_FILE}"
+  select_recorded_subscription
+  warn "env.sh not found; using ${TEARDOWN_FILE} (the deployment probably failed part-way)"
+  if ! az group show -n "${RG}" >/dev/null 2>&1; then
+    log "resource group ${RG} does not exist; nothing to delete"
+    rm -f "${TEARDOWN_FILE}"
+    exit 0
+  fi
+else
+  die "neither ${ENV_FILE} nor ${TEARDOWN_FILE} exists; nothing recorded to delete"
+fi
 if [[ "${1:-}" != "-y" ]]; then
-  echo "This permanently deletes resource group '${RG}' (cluster ${AKS}, workspaces ${WS_RS} / ${WS_DIAG}, storage ${SA})."
+  echo "This permanently deletes resource group '${RG}' in subscription ${SUBSCRIPTION_ID} (cluster, workspaces ${WS_RS} / ${WS_DIAG}, storage account)."
   read -r -p "Type the resource group name to continue: " answer
   [[ "${answer}" == "${RG}" ]] || die "aborted"
 fi
@@ -45,6 +60,8 @@ if az group show -n "${NW_RG}" >/dev/null 2>&1; then
   warn "${NW_RG} exists. Azure may have created it automatically when the cluster's network was made. It is free, but delete it yourself if you do not use it elsewhere."
 fi
 
-rm -f "${OUT_DIR}/kubeconfig"
-mv "${ENV_FILE}" "${OUT_DIR}/env.deleted-$(date -u +%Y%m%d%H%M%S).sh"
+rm -f "${OUT_DIR}/kubeconfig" "${TEARDOWN_FILE}"
+if [[ -f "${ENV_FILE}" ]]; then
+  mv "${ENV_FILE}" "${OUT_DIR}/env.deleted-$(date -u +%Y%m%d%H%M%S).sh"
+fi
 log "done. Exported logs stay in ${OUT_DIR}; delete them when no longer needed (they may contain secrets)."

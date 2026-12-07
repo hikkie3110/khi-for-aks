@@ -94,11 +94,12 @@ func runCheck(t *testing.T, id, title string, fn func(c *check)) {
 		results = append(results, result)
 		resultsMu.Unlock()
 		t.Cleanup(func() {
+			// A subtest can record a failure and then skip; the failure wins.
 			switch {
-			case t.Skipped():
-				result.Status = "SKIP"
 			case t.Failed():
 				result.Status = "FAIL"
+			case t.Skipped():
+				result.Status = "SKIP"
 			default:
 				result.Status = "PASS"
 			}
@@ -165,8 +166,8 @@ func loadShellEnv(t *testing.T, name string) map[string]string {
 // rows is the JSON array of objects printed by `az monitor log-analytics query -o json`.
 type rows []map[string]any
 
-// loadRows reads out/checks/<name>.json. It skips the check when the file does not exist
-// (for example the AKSAudit checks when ENABLE_KUBE_AUDIT=false) and fails when the query failed.
+// loadRows reads out/checks/<name>.json. Callers ask only for tables that are enabled,
+// so a missing file means collect.sh did not produce it and the check fails.
 func loadRows(c *check, name string) rows {
 	c.t.Helper()
 	path := filepath.Join(outDir(), "checks", name+".json")
@@ -176,7 +177,8 @@ func loadRows(c *check, name string) rows {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		c.t.Skipf("%s not found (collect.sh check not run, or the table is disabled)", path)
+		c.fail("%s not found: collect.sh check did not produce it", path)
+		c.t.FailNow()
 	}
 	var r rows
 	if err := json.Unmarshal(data, &r); err != nil {
@@ -261,12 +263,14 @@ func sortedKeys(set map[string]bool) []string {
 	return keys
 }
 
-// exportPath returns out/export/<name>, skipping the check when it does not exist.
+// exportPath returns out/export/<name>. Callers ask only for sources that are enabled,
+// so a missing file means the export failed and the check fails.
 func exportPath(c *check, name string) string {
 	c.t.Helper()
 	path := filepath.Join(outDir(), "export", name)
 	if _, err := os.Stat(path); err != nil {
-		c.t.Skipf("%s not found (collect.sh export not run, or the source is disabled)", path)
+		c.fail("%s not found: collect.sh export did not produce it", path)
+		c.t.FailNow()
 	}
 	return path
 }
@@ -402,7 +406,10 @@ type khiResource struct {
 	APIVersion, Kind, Namespace, Name string
 	Revisions, Events                 int
 	Errors                            int
-	States                            []string
+	// States lists every state seen on the timeline, in order (for notes only).
+	States []string
+	// FinalState is the state of the last revision in the timeline.
+	FinalState string
 }
 
 // Key identifies a resource independent of the apiVersion spelling.
@@ -463,6 +470,7 @@ func summarizeKHIFile(path string) (*khiSummary, error) {
 			res.States = append(res.States, group.States...)
 		}
 		res.States = append(res.States, node.StateSummary.OmittedStates...)
+		res.FinalState = finalState(node.StateSummary.Prefix, node.StateSummary.Suffix)
 		summary.Resources[res.Key()] = res
 	}
 	return summary, nil
@@ -477,4 +485,18 @@ func (s *khiSummary) namespaceKeys() map[string]bool {
 		}
 	}
 	return keys
+}
+
+// finalState returns the last state of a revision state summary: the end of the suffix
+// when the summary was truncated, otherwise the end of the prefix.
+func finalState(prefix, suffix []workbench.RevisionStateStep) string {
+	steps := prefix
+	if len(suffix) > 0 {
+		steps = suffix
+	}
+	if len(steps) == 0 || len(steps[len(steps)-1].States) == 0 {
+		return ""
+	}
+	states := steps[len(steps)-1].States
+	return states[len(states)-1]
 }

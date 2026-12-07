@@ -135,6 +135,8 @@ p_job() {
 
 p_secret() {
   # Secrets are often logged at Metadata level (no request/response bodies).
+  # Delete first so that a rerun after --keep does not stop on AlreadyExists.
+  kubectl -n "${NS}" delete secret app-secret --ignore-not-found --wait=true
   kubectl -n "${NS}" create secret generic app-secret --from-literal=password=initial
   kubectl -n "${NS}" create secret generic app-secret --from-literal=password=rotated \
     --dry-run=client -o yaml | kubectl replace -f -
@@ -145,6 +147,7 @@ p_large_configmaps() {
   # writes "skipped-too-big-size-object" and whether AzureDiagnostics.log_s is cut.
   local size
   for size in 12000 36000 150000 520000; do
+    kubectl -n "${NS}" delete configmap "big-${size}" --ignore-not-found --wait=true
     head -c "${size}" /dev/urandom | base64 | tr -d '\n' > "${TMP_DIR}/payload"
     kubectl -n "${NS}" create configmap "big-${size}" --from-file=data="${TMP_DIR}/payload"
     head -c "${size}" /dev/urandom | base64 | tr -d '\n' > "${TMP_DIR}/payload"
@@ -161,9 +164,15 @@ p_failures() {
   kubectl -n "${NS}" get pods -o wide || true
   # 422 Unprocessable Entity
   expect_fail kubectl apply -f <(render "${M}/41-invalid.yaml")
-  # 403 Forbidden (also fills ImpersonatedUser)
+  # 403 Forbidden (also fills ImpersonatedUser). A denied create targets the
+  # collection and has no objectRef.name, so the admin creates forbidden-cm first
+  # and the read-only account is then denied a patch on that named object.
+  kubectl -n "${NS}" delete configmap forbidden-cm --ignore-not-found --wait=true
+  kubectl -n "${NS}" create configmap forbidden-cm --from-literal=a=b
   expect_fail kubectl --as="system:serviceaccount:${NS}:readonly" -n "${NS}" \
-    create configmap forbidden-cm --from-literal=a=b
+    patch configmap forbidden-cm --type=merge -p '{"data":{"a":"changed"}}'
+  expect_fail kubectl --as="system:serviceaccount:${NS}:readonly" -n "${NS}" \
+    create configmap forbidden-create --from-literal=a=b
   expect_fail kubectl --as="system:serviceaccount:${NS}:readonly" -n "${NS}" delete pod crashloop
   # 409 AlreadyExists
   expect_fail kubectl -n "${NS}" create configmap web-config --from-literal=a=b

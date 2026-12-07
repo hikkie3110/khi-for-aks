@@ -313,7 +313,7 @@ scripts/down.sh
 
 | 症状 | 対処 |
 | --- | --- |
-| `up.sh` で VM サイズやクォータのエラー | `NODE_VM_SIZE=Standard_B2s_v2` などに変えるか、`LOCATION` を変える |
+| `up.sh` で VM サイズやクォータのエラー | `NODE_VM_SIZE=Standard_D4as_v5` など（4 vCPU 以上、B シリーズ以外）に変えるか、`LOCATION` を変える |
 | `collect.sh check` で表がすべて `(no rows)` | ログがまだ届いていない。数分待つ。`FROM` / `TO` を指定して時間範囲を広げる |
 | 途中からログが届かなくなった | ワークスペースの 1 日の取り込み上限（`DAILY_QUOTA_GB`）に達した可能性。ポータルのワークスペース →「使用量と推定コスト」で確認 |
 | `cross-01` が `workspace()` のエラー | `law-diag` の読み取り権限が無い。リソースグループの Owner / Contributor で実行する |

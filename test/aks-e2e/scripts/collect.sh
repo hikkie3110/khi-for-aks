@@ -173,9 +173,10 @@ jsonl_report() {
   local f="$1"
   local total valid khi
   total="$(wc -l < "${f}" | tr -d ' ')"
-  valid="$(jq -c 'select(type == "object")' "${f}" 2>/dev/null | wc -l | tr -d ' ')"
-  khi="$(jq -c 'select(.stage == "ResponseComplete" and .kind == "Event" and .objectRef != null
-                and (.verb | IN("get","list","watch") | not))' "${f}" 2>/dev/null | wc -l | tr -d ' ')"
+  # -R + fromjson? parses line by line, so one broken line does not abort the count.
+  valid="$(jq -R -c 'fromjson? | select(type == "object")' "${f}" | wc -l | tr -d ' ')"
+  khi="$(jq -R -c 'fromjson? | select(type == "object") | select(.stage == "ResponseComplete" and .kind == "Event" and .objectRef != null
+                and (.verb | IN("get","list","watch") | not))' "${f}" | wc -l | tr -d ' ')"
   printf '  %-40s lines=%s valid_json=%s read_by_khi=%s\n' "$(basename "${f}")" "${total}" "${valid}" "${khi}"
 }
 
@@ -210,8 +211,15 @@ cmd_export() {
     fi
   done
   if [[ -d "${EXPORT_DIR}/blobs/insights-logs-kube-audit-admin" ]]; then
+    # Blobs hold whole hours (and earlier runs), while the other exports cover only
+    # FROM..TO. Keep the raw blobs for the archive-format test, but limit the files
+    # that are compared with the other exports to the same window (by stageTimestamp).
     find "${EXPORT_DIR}/blobs/insights-logs-kube-audit-admin" -name '*.json' -print0 | xargs -0 cat \
-      > "${EXPORT_DIR}/pr3-blobs-kube-audit-admin.json"
+      > "${EXPORT_DIR}/blobs-kube-audit-admin.all.json"
+    jq -R -c --arg from "${FROM}" --arg to "${TO}" '
+        fromjson? | select(type == "object")
+        | select(((.properties.log | fromjson? | .stageTimestamp) // .time // "") as $ts | $ts >= $from and $ts <= $to)' \
+      "${EXPORT_DIR}/blobs-kube-audit-admin.all.json" > "${EXPORT_DIR}/pr3-blobs-kube-audit-admin.json"
     jq -c '.properties.log | fromjson? // empty' "${EXPORT_DIR}/pr3-blobs-kube-audit-admin.json" \
       > "${EXPORT_DIR}/pr1-route-c.jsonl" 2> "${EXPORT_DIR}/pr1-route-c.err" \
       || warn "route C jq failed: is each blob line a record with properties.log? see ${EXPORT_DIR}/pr1-route-c.err"
@@ -240,7 +248,7 @@ cmd_export() {
   [[ -f "${EXPORT_DIR}/pr3-blobs-kube-audit-admin.json" ]] \
     && printf '  %-40s lines=%s\n' pr3-blobs-kube-audit-admin.json "$(wc -l < "${EXPORT_DIR}/pr3-blobs-kube-audit-admin.json" | tr -d ' ')"
   log "first blob line (check the record shape):"
-  head -c 600 "${EXPORT_DIR}/pr3-blobs-kube-audit-admin.json" 2>/dev/null | sed 's/^/  /' || true
+  head -c 600 "${EXPORT_DIR}/blobs-kube-audit-admin.all.json" 2>/dev/null | sed 's/^/  /' || true
   echo
   warn "exported files contain request/response bodies, which can include secrets. Do not share them as-is."
 }

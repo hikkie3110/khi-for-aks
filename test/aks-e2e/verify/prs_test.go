@@ -52,27 +52,38 @@ func runPR3(c *check, name, file string) *khiRun {
 	return runKHI(c, name, pr3InspectionType, map[string]any{pr3FileField: file})
 }
 
-// runPR2 runs the Log Analytics mode (PR #2) over the workload window.
+// workloadWindow returns the time range of the last workload.sh run.
+func workloadWindow(c *check) (time.Time, time.Time) {
+	c.t.Helper()
+	window := loadShellEnv(c.t, "workload-window.sh")
+	from, err1 := time.Parse(time.RFC3339, window["WORKLOAD_FROM"])
+	to, err2 := time.Parse(time.RFC3339, window["WORKLOAD_TO"])
+	if err1 != nil || err2 != nil {
+		c.fail("invalid workload window in workload-window.sh: %v %v", err1, err2)
+		c.t.FailNow()
+	}
+	return from, to
+}
+
+// runPR2 runs the Log Analytics mode (PR #2) over the workload window with margins.
 func runPR2(c *check, table string) *khiRun {
+	c.t.Helper()
+	from, to := workloadWindow(c)
+	return runPR2Range(c, "pr2-"+strings.ReplaceAll(table, ":", "-"), table, from.Add(-5*time.Minute), to.Add(15*time.Minute))
+}
+
+// runPR2Range runs the Log Analytics mode (PR #2) with the given end time and a duration covering start.
+func runPR2Range(c *check, name, table string, start, end time.Time) *khiRun {
 	c.t.Helper()
 	if os.Getenv("AKS_E2E_SKIP_PR2") != "" {
 		c.t.Skip("AKS_E2E_SKIP_PR2 is set")
 	}
 	env := loadShellEnv(c.t, "env.sh")
-	window := loadShellEnv(c.t, "workload-window.sh")
-	from, err1 := time.Parse(time.RFC3339, window["WORKLOAD_FROM"])
-	to, err2 := time.Parse(time.RFC3339, window["WORKLOAD_TO"])
-	if err1 != nil || err2 != nil {
-		c.t.Skipf("invalid workload window: %v %v", err1, err2)
-	}
-	end := to.Add(15 * time.Minute)
-	start := from.Add(-5 * time.Minute)
-	duration := end.Sub(start).Round(time.Minute) + time.Minute
+	duration := end.Sub(start).Truncate(time.Minute) + time.Minute
 	workspace := env["WS_RS_GUID"]
 	if strings.HasPrefix(table, "AzureDiagnostics") {
 		workspace = env["WS_DIAG_GUID"]
 	}
-	name := "pr2-" + strings.ReplaceAll(table, ":", "-")
 	return runKHI(c, name, pr2InspectionType, map[string]any{
 		pr2FieldPrefix + "workspace-id": workspace,
 		pr2FieldPrefix + "cluster-name": env["AKS"],
@@ -149,7 +160,8 @@ func TestPR1(t *testing.T) {
 			return nil
 		})
 		if len(blobs) == 0 {
-			c.t.Skipf("no blobs under %s", blobDir)
+			c.fail("no blobs under %s", blobDir)
+			return
 		}
 		pathRE := regexp.MustCompile(`(?i)resourceId=/SUBSCRIPTIONS/[^/]+/RESOURCEGROUPS/[^/]+/PROVIDERS/MICROSOFT\.CONTAINERSERVICE/MANAGEDCLUSTERS/[^/]+/y=\d{4}/m=\d{2}/d=\d{2}/h=\d{2}/m=00/PT1H\.json$`)
 		rel, _ := filepath.Rel(blobDir, blobs[0])
@@ -308,16 +320,36 @@ func TestPR2(t *testing.T) {
 	}
 
 	runCheck(t, "2-6", "end of the time range is not dropped", func(c *check) {
-		run := runs["AKSAuditAdmin"]
-		if run == nil || run.Err != nil {
-			c.t.Skip("PR #2 AKSAuditAdmin run is not available")
-		}
 		if !workloadRanCleanup() {
 			c.t.Skip("the last workload run skipped cleanup (--keep)")
 		}
-		ns, ok := run.Summary.Resources["namespace/cluster-scope/"+workloadNamespace]
-		if !ok || !containsFold(ns.States, "deleted") {
-			c.fail("the namespace deletion at the end of the workload is not shown (states: %v)", ns.States)
+		cleanupEnd, ok := cleanupPhaseEnd()
+		if !ok {
+			c.fail("cannot find the end of the cleanup phase in workload-timeline.tsv")
+			return
+		}
+		from, _ := workloadWindow(c)
+		// End the query right after cleanup, as a user looking at "what just happened" would.
+		end := cleanupEnd.Add(30 * time.Second)
+		run := runPR2Range(c, "pr2-AKSAuditAdmin-ends-at-cleanup", "AKSAuditAdmin", from.Add(-5*time.Minute), end)
+		if run.Err != nil {
+			c.fail("%v", run.Err)
+			return
+		}
+		c.note("query end time %s (cleanup phase ended %s)", end.Format(time.RFC3339), cleanupEnd.Format(time.RFC3339))
+		for _, key := range []string{"deployment/khi-e2e/web", "namespace/cluster-scope/" + workloadNamespace} {
+			res, found := run.Summary.Resources[key]
+			if !found {
+				c.fail("%s is missing from the run that ends right after cleanup", key)
+				continue
+			}
+			accepted := []string{stateDeleted}
+			if strings.HasPrefix(key, "namespace/") {
+				accepted = append(accepted, stateBeingDeleted)
+			}
+			if !containsExact(accepted, res.FinalState) {
+				c.fail("%s ends in %q, want %v: deletions near the end time are dropped", key, res.FinalState, accepted)
+			}
 		}
 	})
 
@@ -371,7 +403,8 @@ func TestPR3(t *testing.T) {
 			return nil
 		})
 		if largest == "" {
-			c.t.Skip("no blob downloaded")
+			c.fail("no blob downloaded under %s", blobDir)
+			return
 		}
 		run := runPR3(c, "pr3-single-blob", largest)
 		if run.Err != nil {
@@ -439,4 +472,26 @@ func TestPR3(t *testing.T) {
 			c.note("pr3-AKSAudit-cli.json: %.1f MB, KHI took %s", float64(info.Size())/1024/1024, run.Duration.Round(time.Second))
 		}
 	})
+}
+
+// cleanupPhaseEnd returns the end time of the cleanup phase of the last workload run.
+func cleanupPhaseEnd() (time.Time, bool) {
+	data, err := os.ReadFile(filepath.Join(outDir(), "workload-timeline.tsv"))
+	if err != nil {
+		return time.Time{}, false
+	}
+	var end time.Time
+	found := false
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "# workload run started") {
+			found = false
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) > 3 && fields[3] == "cleanup" {
+			if t, err := time.Parse(time.RFC3339, fields[2]); err == nil {
+				end, found = t, true
+			}
+		}
+	}
+	return end, found
 }

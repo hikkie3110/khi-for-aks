@@ -36,12 +36,25 @@ require() {
   fi
 }
 
+TEARDOWN_FILE="${OUT_DIR}/teardown.sh"
+
+# Selects the subscription recorded by up.sh, so that name-based commands
+# (queries, exports, deletion) never hit a same-named resource in another subscription.
+select_recorded_subscription() {
+  [[ -n "${SUBSCRIPTION_ID:-}" ]] || die "SUBSCRIPTION_ID is not recorded; refusing to continue"
+  if command -v az >/dev/null 2>&1; then
+    az account set --subscription "${SUBSCRIPTION_ID}" \
+      || die "cannot select subscription ${SUBSCRIPTION_ID} recorded by up.sh (run 'az login' with an account that has access)"
+  fi
+}
+
 # Loads the values written by up.sh (resource group, workspace GUIDs, ...).
 load_env() {
   [[ -f "${ENV_FILE}" ]] || die "${ENV_FILE} not found. Run scripts/up.sh first."
   # shellcheck source=/dev/null
   source "${ENV_FILE}"
   export KUBECONFIG="${OUT_DIR}/kubeconfig"
+  select_recorded_subscription
 }
 
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }

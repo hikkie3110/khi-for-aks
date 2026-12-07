@@ -11,8 +11,8 @@ param prefix string = 'khi-e2e'
 @description('Azure region. The storage account must be in the same region as the cluster, so everything goes here.')
 param location string = 'japaneast'
 
-@description('VM size of the single system node. Change it if the size is not offered in the region or your quota.')
-param nodeVmSize string = 'Standard_B2s'
+@description('VM size of the single system node. System pools need 4+ vCPUs and 4+ GB and cannot use B-series. Change it if the size is not offered in the region or your quota.')
+param nodeVmSize string = 'Standard_D4s_v5'
 
 @description('Node count of the system pool. 1 is enough for the sample workload.')
 @minValue(1)
