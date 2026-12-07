@@ -36,12 +36,12 @@ graph TD
   k8saudit --> tail[k8saudit parser tail: azure-aks]
 ```
 
-- `audit-log-query` builds KQL (`kql.go`) that returns one `AuditLog` column holding an `audit.k8s.io/v1` Event JSON per row.
-  Resource-specific tables are reshaped with `bag_pack`; `AzureDiagnostics` passes `log_s` through.
+- `audit-log-query` builds KQL (`kql.go`) that projects the AKSAudit columns (resource-specific tables) or `Category` and `log_s` (`AzureDiagnostics`).
+  The result is converted into `audit.k8s.io/v1` Events by `azure/aksaudit.ConvertAKSAuditLogFile`, shared with the AKS file inspection.
   Only `ResponseComplete` events of non read-only verbs are fetched.
 - The time range is queried in 10 minute windows. A window that returns a partial result (for example over the
   500,000 rows / 64 MB limit) is split in half down to 30 seconds.
-- Field extraction reuses `oss/k8s` extractors because the reshaped logs have the same JSON shape as raw audit logs.
+- Field extraction and Event mapping reuse `oss/k8s` because the converted logs have the same JSON shape as raw audit logs.
 
 ## Known limitations
 

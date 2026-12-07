@@ -20,27 +20,10 @@ import (
 	"time"
 )
 
-// AuditLogColumnName is the column name of the query result holding one kube-apiserver audit event as JSON.
-const AuditLogColumnName = "AuditLog"
-
-// auditEventFieldsFromAKSAuditColumns maps audit.k8s.io/v1 Event fields to AKSAudit / AKSAuditAdmin columns.
-// AKSAudit has no stageTimestamp column; StageReceivedTime is the closest equivalent.
-var auditEventFieldsFromAKSAuditColumns = [][2]string{
-	{"auditID", "AuditId"},
-	{"level", "Level"},
-	{"stage", "Stage"},
-	{"requestURI", "RequestUri"},
-	{"verb", "Verb"},
-	{"user", "User"},
-	{"sourceIPs", "SourceIps"},
-	{"userAgent", "UserAgent"},
-	{"objectRef", "ObjectRef"},
-	{"responseStatus", "ResponseStatus"},
-	{"requestObject", "RequestObject"},
-	{"responseObject", "ResponseObject"},
-	{"requestReceivedTimestamp", "RequestReceivedTime"},
-	{"stageTimestamp", "StageReceivedTime"},
-	{"annotations", "Annotations"},
+// aksAuditColumns are the AKSAudit / AKSAuditAdmin columns that aksaudit.ConvertAKSAuditTableRow reads.
+var aksAuditColumns = []string{
+	"Level", "AuditId", "Stage", "RequestUri", "Verb", "User", "SourceIps", "UserAgent", "ObjectRef",
+	"ResponseStatus", "RequestObject", "ResponseObject", "RequestReceivedTime", "StageReceivedTime", "Annotations", "TimeGenerated",
 }
 
 // AuditLogQuery holds the parameters of a KQL query for AKS audit logs.
@@ -55,7 +38,8 @@ type AuditLogQuery struct {
 	EndTime time.Time
 }
 
-// BuildKQL returns the KQL text that yields one AuditLog column containing an audit.k8s.io/v1 Event JSON per row.
+// BuildKQL returns the KQL text whose result rows aksaudit.ConvertAKSAuditLogFile can convert into audit.k8s.io/v1 Events:
+// AKSAudit columns for resource-specific tables, or Category and log_s for AzureDiagnostics.
 // Only ResponseComplete events of non read-only verbs are returned because the downstream parsers ignore the others.
 func (q AuditLogQuery) BuildKQL() string {
 	resourceIDSuffix := "/providers/microsoft.containerservice/managedclusters/" + strings.ToLower(q.ClusterName)
@@ -69,7 +53,7 @@ func (q AuditLogQuery) BuildKQL() string {
 			resourceFilter,
 			`| where Stage == "ResponseComplete"`,
 			`| where Verb !in ("get", "list", "watch")`,
-			fmt.Sprintf("| project %s = tostring(%s)", AuditLogColumnName, aksAuditBagPackExpression()),
+			"| project " + strings.Join(aksAuditColumns, ", "),
 		}, "\n")
 	}
 	return strings.Join([]string{
@@ -80,17 +64,8 @@ func (q AuditLogQuery) BuildKQL() string {
 		"| extend AuditEvent = parse_json(log_s)",
 		`| where tostring(AuditEvent.stage) == "ResponseComplete"`,
 		`| where tostring(AuditEvent.verb) !in ("get", "list", "watch")`,
-		fmt.Sprintf("| project %s = log_s", AuditLogColumnName),
+		"| project Category, log_s",
 	}, "\n")
-}
-
-// aksAuditBagPackExpression builds a bag_pack expression reconstructing an audit event from AKSAudit columns.
-func aksAuditBagPackExpression() string {
-	args := []string{`"kind", "Event"`, `"apiVersion", "audit.k8s.io/v1"`}
-	for _, field := range auditEventFieldsFromAKSAuditColumns {
-		args = append(args, fmt.Sprintf("%s, %s", kqlStringLiteral(field[0]), field[1]))
-	}
-	return "bag_pack(" + strings.Join(args, ", ") + ")"
 }
 
 // kqlStringLiteral quotes a value as a KQL string literal.

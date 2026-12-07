@@ -23,8 +23,8 @@ Azure Log Analytics ワークスペースから直接取得し、共通の `comm
 
 タスクグラフは README.md を参照してください。
 
-- `audit-log-query` は 1 行につき `audit.k8s.io/v1` Event の JSON を 1 つ持つ `AuditLog` 列を返す KQL を組み立てます（`kql.go`）。
-  リソース固有テーブルは `bag_pack` で JSON に組み直し、`AzureDiagnostics` は `log_s` をそのまま使います。
+- `audit-log-query` は、リソース固有テーブルでは AKSAudit の列を、`AzureDiagnostics` では `Category` と `log_s` を返す KQL を組み立てます（`kql.go`）。
+  結果は AKS ファイル取り込みと共通の `azure/aksaudit.ConvertAKSAuditLogFile` で `audit.k8s.io/v1` Event に変換します。
   取得するのは `ResponseComplete` かつ読み取り以外の verb のイベントのみです。
 - 時間範囲は 10 分単位で問い合わせます。部分結果（50 万行 / 64 MB の上限超過など）が返った場合は 30 秒まで半分に分割して再取得します。
 - 組み直したログは生の監査ログと同じ JSON 形なので、フィールド抽出には `oss/k8s` の抽出関数を再利用しています。

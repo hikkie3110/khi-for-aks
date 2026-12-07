@@ -16,7 +16,6 @@ package azureaks_impl
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/GoogleCloudPlatform/khi/pkg/common/patternfinder"
 	inspectiontaskbase "github.com/GoogleCloudPlatform/khi/pkg/core/inspection/taskbase"
@@ -37,7 +36,7 @@ var aksEventLogIngesterTask = inspectiontaskbase.DefineLogIngesterTask(
 	func(b *coretask.Binder) inspectiontaskbase.LogIngesterFunc {
 		finder := coretask.Use(b, k8saudit.ResourceUIDPatternFinderTaskID.Ref())
 		return func(ctx context.Context, l *log.Log) (*khifilev6.LogChangeSet, error) {
-			return processAKSEventLog(l, finder.Get(ctx))
+			return ossk8s.ProcessOSSK8sEventLog(l, finder.Get(ctx))
 		}
 	},
 )
@@ -81,38 +80,6 @@ type aksEventTimelineMapper struct {
 
 // ProcessLogByGroup implements inspectiontaskbase.TimelineMapper.
 func (m *aksEventTimelineMapper) ProcessLogByGroup(ctx context.Context, l *log.Log, _ struct{}) (*khifilev6.TimelineChangeSet, struct{}, error) {
-	cs, err := mapAKSEventLog(ctx, l, m.finder.Get(ctx))
+	cs, err := ossk8s.MapOSSK8sEventLog(ctx, l, m.finder.Get(ctx))
 	return cs, struct{}{}, err
-}
-
-func mapAKSEventLog(ctx context.Context, l *log.Log, finder patternfinder.PatternFinder[*k8saudit.ResourceIdentity]) (*khifilev6.TimelineChangeSet, error) {
-	event, err := ossk8s.ExtractOSSK8sEvent(l.NodeReader)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get k8s event fieldset: %w", err)
-	}
-	cs := khifilev6.NewTimelineChangeSet(l)
-	cs.AddEvent(k8saudit.MustResourceTimeline(ctx, "cluster", event.ResourceIdentity()))
-	if event.Message != "" && finder != nil {
-		matches := patternfinder.FindAllWithStarterRunes(event.Message, finder, true, k8saudit.EventMessageUIDStarterRunes...)
-		for _, match := range matches {
-			cs.AddEvent(k8saudit.MustResourceTimeline(ctx, "cluster", match.Value))
-		}
-	}
-	return cs, nil
-}
-
-func processAKSEventLog(l *log.Log, finder patternfinder.PatternFinder[*k8saudit.ResourceIdentity]) (*khifilev6.LogChangeSet, error) {
-	cs, err := khifilev6.NewLogChangeSet(l)
-	if err != nil {
-		return nil, err
-	}
-	cs.SetLogType(k8saudit.LogTypeEvent)
-	cs.SetTimestamp(l.Timestamp)
-	event, err := ossk8s.ExtractOSSK8sEvent(l.NodeReader)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get k8s event fieldset: %w", err)
-	}
-	cs.SetSummary(k8saudit.FormatEventSummary(event.Reason, event.Message, finder))
-	cs.SetSeverity(inspectioncore.SeverityUnknown)
-	return cs, nil
 }

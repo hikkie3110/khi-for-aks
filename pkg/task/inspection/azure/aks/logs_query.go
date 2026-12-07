@@ -20,13 +20,8 @@ import (
 	"fmt"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/monitor/query/azlogs"
-)
 
-const (
-	// skippedBodySentinel is the value AKS stores in RequestObject / ResponseObject instead of an oversized body.
-	skippedBodySentinel = "skipped-too-big-size-object"
-	// truncatedAnnotationKey is the audit annotation kube-apiserver sets on truncated audit events.
-	truncatedAnnotationKey = "audit.k8s.io/truncated"
+	"github.com/GoogleCloudPlatform/khi/pkg/task/inspection/azure/aksaudit"
 )
 
 var _ LogsQueryClient = (*azlogs.Client)(nil)
@@ -37,88 +32,36 @@ type LogsQueryClient interface {
 	QueryWorkspace(ctx context.Context, workspaceID string, body azlogs.QueryBody, options *azlogs.QueryWorkspaceOptions) (azlogs.QueryWorkspaceResponse, error)
 }
 
-// ExtractAuditLogJSONs returns the audit event JSONs held in the AuditLog column of the query result.
-// Top level null fields are removed because resource-specific tables return null for absent columns,
-// while the audit log parsers expect absent fields.
+// ExtractAuditLogJSONs converts the query result into audit.k8s.io/v1 Event JSONs.
+// The tables are re-serialized in the Log Analytics query REST API format and passed to aksaudit.ConvertAKSAuditLogFile,
+// so the AKS file inspection and this inspection share one reshaping path (dynamic columns, oversized object placeholders, log_s).
 func ExtractAuditLogJSONs(results azlogs.QueryResults) ([][]byte, error) {
-	var auditLogs [][]byte
+	type restColumn struct {
+		Name string `json:"name"`
+	}
+	type restTable struct {
+		Columns []restColumn `json:"columns"`
+		Rows    []azlogs.Row `json:"rows"`
+	}
+	tables := make([]restTable, 0, len(results.Tables))
 	for _, table := range results.Tables {
-		columnIndex := -1
-		for i, column := range table.Columns {
-			if column.Name != nil && *column.Name == AuditLogColumnName {
-				columnIndex = i
+		columns := make([]restColumn, 0, len(table.Columns))
+		for _, column := range table.Columns {
+			name := ""
+			if column.Name != nil {
+				name = *column.Name
 			}
+			columns = append(columns, restColumn{Name: name})
 		}
-		if columnIndex < 0 {
-			return nil, fmt.Errorf("column %s not found in the query result", AuditLogColumnName)
-		}
-		for _, row := range table.Rows {
-			auditLog, err := normalizeAuditLogCell(row[columnIndex])
-			if err != nil {
-				return nil, err
-			}
-			if auditLog != nil {
-				auditLogs = append(auditLogs, auditLog)
-			}
-		}
+		tables = append(tables, restTable{Columns: columns, Rows: table.Rows})
 	}
-	return auditLogs, nil
-}
-
-// normalizeAuditLogCell converts an AuditLog cell into a compact JSON object without top level null fields.
-// It returns nil for an empty cell.
-func normalizeAuditLogCell(cell any) ([]byte, error) {
-	text, ok := cell.(string)
-	if !ok || text == "" {
-		return nil, nil
+	serialized, err := json.Marshal(map[string]any{"tables": tables})
+	if err != nil {
+		return nil, fmt.Errorf("failed to serialize the query result: %w", err)
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(text), &fields); err != nil {
-		return nil, fmt.Errorf("failed to parse an audit log as JSON object: %w", err)
-	}
-	for key, value := range fields {
-		if string(value) == "null" {
-			delete(fields, key)
-		}
-	}
-	if err := replaceSkippedBodies(fields); err != nil {
+	converted, err := aksaudit.ConvertAKSAuditLogFile(serialized)
+	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(fields)
-}
-
-// replaceSkippedBodies removes request/response bodies that AKS replaced with skippedBodySentinel.
-// When the response body is unavailable as a result, the log is marked as truncated so that the
-// manifest generator keeps the previous revision instead of treating the request as a complete manifest.
-func replaceSkippedBodies(fields map[string]json.RawMessage) error {
-	requestSkipped := isSkippedBody(fields["requestObject"])
-	responseSkipped := isSkippedBody(fields["responseObject"])
-	if requestSkipped {
-		delete(fields, "requestObject")
-	}
-	if responseSkipped {
-		delete(fields, "responseObject")
-	}
-	_, hasResponse := fields["responseObject"]
-	if !responseSkipped && (!requestSkipped || hasResponse) {
-		return nil
-	}
-	annotations := map[string]json.RawMessage{}
-	if raw, found := fields["annotations"]; found {
-		if err := json.Unmarshal(raw, &annotations); err != nil {
-			return fmt.Errorf("failed to parse annotations of an audit log: %w", err)
-		}
-	}
-	annotations[truncatedAnnotationKey] = json.RawMessage(`"true"`)
-	marshaled, err := json.Marshal(annotations)
-	if err != nil {
-		return err
-	}
-	fields["annotations"] = marshaled
-	return nil
-}
-
-func isSkippedBody(raw json.RawMessage) bool {
-	var text string
-	return raw != nil && json.Unmarshal(raw, &text) == nil && text == skippedBodySentinel
+	return converted.Events, nil
 }

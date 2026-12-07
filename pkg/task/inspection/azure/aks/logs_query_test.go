@@ -21,85 +21,54 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// TestExtractAuditLogJSONs verifies AuditLog cells are extracted and top level nulls are removed.
+// TestExtractAuditLogJSONs verifies query results of both table modes are converted by the shared AKS converter.
 func TestExtractAuditLogJSONs(t *testing.T) {
-	otherColumn := "TimeGenerated"
-	auditLogColumn := AuditLogColumnName
+	columns := func(names ...string) []azlogs.Column {
+		result := make([]azlogs.Column, 0, len(names))
+		for i := range names {
+			result = append(result, azlogs.Column{Name: &names[i]})
+		}
+		return result
+	}
 	testCases := []struct {
 		name    string
 		results azlogs.QueryResults
 		want    []string
-		wantErr bool
 	}{
-		// Null fields from absent AKSAudit columns are removed and empty cells are skipped.
+		// AKSAudit rows are reshaped; dynamic columns given as JSON strings are parsed and nulls are dropped.
 		{
-			name: "removes nulls",
+			name: "resource-specific row",
 			results: azlogs.QueryResults{Tables: []azlogs.Table{{
-				Columns: []azlogs.Column{{Name: &otherColumn}, {Name: &auditLogColumn}},
-				Rows: []azlogs.Row{
-					{"2026-12-01T00:00:00Z", `{"verb":"create","requestObject":null,"objectRef":{"name":null}}`},
-					{"2026-12-01T00:00:01Z", ""},
-				},
+				Columns: columns("AuditId", "Stage", "Verb", "ObjectRef", "RequestObject", "StageReceivedTime"),
+				Rows:    []azlogs.Row{{"id-1", "ResponseComplete", "create", `{"resource":"pods"}`, nil, "2026-12-01T00:00:00Z"}},
 			}}},
-			want: []string{`{"objectRef":{"name":null},"verb":"create"}`},
+			want: []string{`{"apiVersion":"audit.k8s.io/v1","auditID":"id-1","kind":"Event","objectRef":{"resource":"pods"},"stage":"ResponseComplete","stageTimestamp":"2026-12-01T00:00:00Z","verb":"create"}`},
 		},
-		// A skipped response body is removed and the log is marked as truncated, keeping existing annotations.
+		// A skipped response body is removed and the event is marked as truncated.
 		{
 			name: "skipped response",
 			results: azlogs.QueryResults{Tables: []azlogs.Table{{
-				Columns: []azlogs.Column{{Name: &auditLogColumn}},
-				Rows: []azlogs.Row{
-					{`{"verb":"update","requestObject":{"kind":"Pod"},"responseObject":"skipped-too-big-size-object","annotations":{"a":"b"}}`},
-				},
+				Columns: columns("AuditId", "Stage", "Verb", "ResponseObject"),
+				Rows:    []azlogs.Row{{"id-2", "ResponseComplete", "update", "skipped-too-big-size-object"}},
 			}}},
-			want: []string{`{"annotations":{"a":"b","audit.k8s.io/truncated":"true"},"requestObject":{"kind":"Pod"},"verb":"update"}`},
+			want: []string{`{"annotations":{"audit.k8s.io/truncated":"true"},"apiVersion":"audit.k8s.io/v1","auditID":"id-2","kind":"Event","stage":"ResponseComplete","verb":"update"}`},
 		},
-		// A skipped request body with a full response body only drops the request body.
+		// AzureDiagnostics rows pass the embedded log_s event through.
 		{
-			name: "skipped request with response",
+			name: "AzureDiagnostics row",
 			results: azlogs.QueryResults{Tables: []azlogs.Table{{
-				Columns: []azlogs.Column{{Name: &auditLogColumn}},
-				Rows: []azlogs.Row{
-					{`{"verb":"update","requestObject":"skipped-too-big-size-object","responseObject":{"kind":"Pod"}}`},
-				},
+				Columns: columns("Category", "log_s"),
+				Rows:    []azlogs.Row{{"kube-audit", `{"kind":"Event","apiVersion":"audit.k8s.io/v1","auditID":"id-3","stage":"ResponseComplete","verb":"delete"}`}},
 			}}},
-			want: []string{`{"responseObject":{"kind":"Pod"},"verb":"update"}`},
-		},
-		// A skipped request body without a response body marks the log as truncated.
-		{
-			name: "skipped request without response",
-			results: azlogs.QueryResults{Tables: []azlogs.Table{{
-				Columns: []azlogs.Column{{Name: &auditLogColumn}},
-				Rows: []azlogs.Row{
-					{`{"verb":"patch","requestObject":"skipped-too-big-size-object"}`},
-				},
-			}}},
-			want: []string{`{"annotations":{"audit.k8s.io/truncated":"true"},"verb":"patch"}`},
-		},
-		// Missing AuditLog column is an error.
-		{
-			name: "missing column",
-			results: azlogs.QueryResults{Tables: []azlogs.Table{{
-				Columns: []azlogs.Column{{Name: &otherColumn}},
-			}}},
-			wantErr: true,
-		},
-		// A cell that is not a JSON object is an error.
-		{
-			name: "invalid json",
-			results: azlogs.QueryResults{Tables: []azlogs.Table{{
-				Columns: []azlogs.Column{{Name: &auditLogColumn}},
-				Rows:    []azlogs.Row{{"not json"}},
-			}}},
-			wantErr: true,
+			want: []string{`{"apiVersion":"audit.k8s.io/v1","auditID":"id-3","kind":"Event","stage":"ResponseComplete","verb":"delete"}`},
 		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := ExtractAuditLogJSONs(tc.results)
 
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("ExtractAuditLogJSONs() error = %v, wantErr %v", err, tc.wantErr)
+			if err != nil {
+				t.Fatalf("ExtractAuditLogJSONs() returned unexpected error: %v", err)
 			}
 			var gotStrings []string
 			for _, auditLog := range got {

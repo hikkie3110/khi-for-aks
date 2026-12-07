@@ -30,7 +30,7 @@ func TestAuditLogQueryBuildKQL(t *testing.T) {
 		query AuditLogQuery
 		want  string
 	}{
-		// Resource-specific tables reconstruct an audit event from columns with bag_pack.
+		// Resource-specific tables project the AKSAudit columns read by the shared converter.
 		{
 			name: "AKSAuditAdmin",
 			query: AuditLogQuery{
@@ -44,7 +44,7 @@ func TestAuditLogQueryBuildKQL(t *testing.T) {
 | where _ResourceId endswith "/providers/microsoft.containerservice/managedclusters/my-cluster"
 | where Stage == "ResponseComplete"
 | where Verb !in ("get", "list", "watch")
-| project AuditLog = tostring(bag_pack("kind", "Event", "apiVersion", "audit.k8s.io/v1", "auditID", AuditId, "level", Level, "stage", Stage, "requestURI", RequestUri, "verb", Verb, "user", User, "sourceIPs", SourceIps, "userAgent", UserAgent, "objectRef", ObjectRef, "responseStatus", ResponseStatus, "requestObject", RequestObject, "responseObject", ResponseObject, "requestReceivedTimestamp", RequestReceivedTime, "stageTimestamp", StageReceivedTime, "annotations", Annotations))`,
+| project Level, AuditId, Stage, RequestUri, Verb, User, SourceIps, UserAgent, ObjectRef, ResponseStatus, RequestObject, ResponseObject, RequestReceivedTime, StageReceivedTime, Annotations, TimeGenerated`,
 		},
 		// AzureDiagnostics passes log_s through and filters by category.
 		{
@@ -62,7 +62,7 @@ func TestAuditLogQueryBuildKQL(t *testing.T) {
 | extend AuditEvent = parse_json(log_s)
 | where tostring(AuditEvent.stage) == "ResponseComplete"
 | where tostring(AuditEvent.verb) !in ("get", "list", "watch")
-| project AuditLog = log_s`,
+| project Category, log_s`,
 		},
 	}
 	for _, tc := range testCases {

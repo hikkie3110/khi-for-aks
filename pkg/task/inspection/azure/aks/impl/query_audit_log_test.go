@@ -45,11 +45,10 @@ func (c *fakeLogsQueryClient) QueryWorkspace(ctx context.Context, workspaceID st
 	if endTime.Sub(startTime) > c.partialErrorAbove {
 		return azlogs.QueryWorkspaceResponse{QueryResults: azlogs.QueryResults{Error: &azlogs.ErrorInfo{Code: "PartialError"}}}, nil
 	}
-	columnName := azureaks.AuditLogColumnName
-	auditLog := fmt.Sprintf(`{"kind":"Event","stage":"ResponseComplete","verb":"create","stageTimestamp":"%s","requestObject":null}`, startTime.Format(time.RFC3339Nano))
+	auditIDColumn, stageColumn, verbColumn, timeColumn, requestColumn := "AuditId", "Stage", "Verb", "StageReceivedTime", "RequestObject"
 	return azlogs.QueryWorkspaceResponse{QueryResults: azlogs.QueryResults{Tables: []azlogs.Table{{
-		Columns: []azlogs.Column{{Name: &columnName}},
-		Rows:    []azlogs.Row{{auditLog}},
+		Columns: []azlogs.Column{{Name: &auditIDColumn}, {Name: &stageColumn}, {Name: &verbColumn}, {Name: &timeColumn}, {Name: &requestColumn}},
+		Rows:    []azlogs.Row{{"audit-" + startTime.Format("1504"), "ResponseComplete", "create", startTime.Format(time.RFC3339Nano), nil}},
 	}}}}, nil
 }
 
