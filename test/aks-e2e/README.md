@@ -43,9 +43,28 @@ IaC は **Bicep** を選びました（Terraform ではありません）。Azur
 - Azure CLI（`az`、2.60 以降を推奨）で `az login` 済み。Bicep は `az` が自動で取得します
 - `kubectl`、`jq`
 - bash（macOS / Linux / WSL）
-- KHI を動かす環境（Docker、または PR #2/#3 をビルドするための Go と Node.js。CHECKLIST.md の手順 6 を参照）
+- Go（`go.mod` のバージョン。自動判定と KHI のビルドに使う）、`git`
+- 手で KHI の画面を見る場合のみ Docker や Node.js（CHECKLIST.md の手順 6）
 
-## 使い方
+## 自動で全部流す（おすすめ）
+
+チェックリストの項目は自動テストになっています。次の 1 コマンドで、作成からワークロード、ログの到着待ち、確認クエリ、
+KHI（PR #2/#3 を取り込んでビルド）での読み込みと結果の検査、後片付けまでを行い、項目ごとに PASS / FAIL を出します。
+
+```bash
+cd test/aks-e2e
+az login
+scripts/verify.sh --up --down     # 全体で 40〜60 分ほど
+```
+
+- 結果は `out/report.md`（項目 ID・結果・観測値の表）と `out/go-test.log` に残ります。1 つでも FAIL があれば終了コードは 1 です
+- `--down` を付けると、テストが失敗しても最後に環境を削除します。調べ直したいときは外して、あとで `scripts/down.sh`
+- 2 回目以降は `scripts/verify.sh --skip-workload --no-wait` で、同じログに対して確認だけをやり直せます
+- KHI は `out/khi-src` に `origin/main` + PR #2 + PR #3 をマージした作業ツリーを作ってビルドします（Go が必要、npm は不要）。
+  自分でビルドした KHI を使うときは `KHI_BIN=/path/to/khi` を指定します
+- 自動判定の中身は `verify/*_test.go`（`go test -tags aks_e2e`）です。タグなしの通常の `go test ./...` には含まれません
+
+## 手で 1 段ずつ動かす
 
 ```bash
 cd test/aks-e2e
@@ -62,7 +81,8 @@ scripts/collect.sh check
 # 4. KHI に読ませるファイルを書き出す（out/export/）
 scripts/collect.sh export
 
-# 5. CHECKLIST.md に沿って KHI で確認する
+# 5. 自動判定だけを実行する（KHI のビルドも含む）。手で確かめるなら CHECKLIST.md の手順 6
+scripts/verify.sh --skip-workload --no-wait
 
 # 6. 後片付け
 scripts/down.sh
@@ -119,12 +139,14 @@ test/aks-e2e/
 │   ├── up.sh          作成
 │   ├── workload.sh    監査イベントを起こす
 │   ├── collect.sh     確認クエリと書き出し
+│   ├── verify.sh      全自動実行（待機、KHI ビルド、自動判定）
 │   └── down.sh        削除
+├── verify/            自動判定（Go テスト。ビルドタグ aks_e2e）
 └── out/               生成物（git 管理外）。監査ログには機密情報が含まれ得るので共有しないこと
 ```
 
 ## 注意
 
-- このキットのコードは実際の Azure 環境ではまだ実行していません。最初の実行で出たエラーは CHECKLIST.md の結果欄に書いておいてください。
+- このキットは実際の Azure 環境ではまだ実行していません。自動判定と KHI の部分は、手元で作った模擬データでは動作を確認しています。
 - 監査ログにはリクエスト・レスポンス本文が含まれます。`out/` の中身はそのまま共有しないでください。
 - `down.sh` はワークスペースを `--force` で完全に削除します。ソフト削除のまま同じ名前で作り直すと、前回のログが復活して検証結果が混ざるためです。
