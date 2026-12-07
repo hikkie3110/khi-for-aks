@@ -16,6 +16,7 @@ package ossk8s
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/GoogleCloudPlatform/khi/pkg/common/structured"
@@ -51,6 +52,13 @@ var (
 	pathEventInvolvedSubresource = structured.CompileFieldPath("responseObject.involvedObject.subresource")
 	pathEventReason              = structured.CompileFieldPath("responseObject.reason")
 	pathEventMessage             = structured.CompileFieldPath("responseObject.message")
+	// events.k8s.io/v1 Event uses regarding / note instead of involvedObject / message.
+	pathEventRegarding           = structured.CompileFieldPath("responseObject.regarding")
+	pathEventRegardingAPIVersion = structured.CompileFieldPath("responseObject.regarding.apiVersion")
+	pathEventRegardingKind       = structured.CompileFieldPath("responseObject.regarding.kind")
+	pathEventRegardingNamespace  = structured.CompileFieldPath("responseObject.regarding.namespace")
+	pathEventRegardingName       = structured.CompileFieldPath("responseObject.regarding.name")
+	pathEventNote                = structured.CompileFieldPath("responseObject.note")
 )
 
 // OSSK8sEventFieldSet holds the structured data from a Kubernetes Event log.
@@ -154,6 +162,7 @@ func ExtractOSSK8sAuditLog(reader *structured.NodeReader) (*k8saudit.K8sAuditLog
 	result.Verb = verbStringToVerb(verb)
 
 	result.RequestURI = reader.ReadStringOrDefault(pathRequestURI, "")
+	result.IsDryRun = isDryRunRequestURI(result.RequestURI)
 	result.Principal = reader.ReadStringOrDefault(pathUserUsername, "unknown")
 	result.StatusCode = reader.ReadIntOrDefault(pathResponseStatusCode, 0)
 	result.StatusMessage = reader.ReadStringOrDefault(pathResponseStatusMessage, "")
@@ -182,11 +191,11 @@ func ExtractOSSK8sEvent(reader *structured.NodeReader) (OSSK8sEventFieldSet, err
 	if mock, ok := structured.GetMock[OSSK8sEventFieldSet](reader); ok {
 		return mock, nil
 	}
-	var result OSSK8sEventFieldSet
-	result.APIVersion = reader.ReadStringOrDefault(pathEventInvolvedAPIVersion, "core/v1")
-	if !strings.Contains(result.APIVersion, "/") {
-		result.APIVersion = "core/" + result.APIVersion
+	if reader.Has(pathEventRegarding) {
+		return extractEventsV1Event(reader), nil
 	}
+	var result OSSK8sEventFieldSet
+	result.APIVersion = normalizeEventAPIVersion(reader.ReadStringOrDefault(pathEventInvolvedAPIVersion, "core/v1"))
 	result.ResourceKind = strings.ToLower(reader.ReadStringOrDefault(pathEventInvolvedKind, "unknown"))
 	result.Namespace = reader.ReadStringOrDefault(pathEventInvolvedNamespace, "cluster-scope")
 	result.Resource = reader.ReadStringOrDefault(pathEventInvolvedName, "unknown")
@@ -211,4 +220,33 @@ func verbStringToVerb(verbStr string) *pb.Verb {
 	default:
 		return k8saudit.VerbUnknown
 	}
+}
+
+// extractEventsV1Event reads an events.k8s.io/v1 Event body, which uses regarding / note.
+func extractEventsV1Event(reader *structured.NodeReader) OSSK8sEventFieldSet {
+	return OSSK8sEventFieldSet{
+		APIVersion:   normalizeEventAPIVersion(reader.ReadStringOrDefault(pathEventRegardingAPIVersion, "core/v1")),
+		ResourceKind: strings.ToLower(reader.ReadStringOrDefault(pathEventRegardingKind, "unknown")),
+		Namespace:    reader.ReadStringOrDefault(pathEventRegardingNamespace, "cluster-scope"),
+		Resource:     reader.ReadStringOrDefault(pathEventRegardingName, "unknown"),
+		Reason:       reader.ReadStringOrDefault(pathEventReason, "???"),
+		Message:      reader.ReadStringOrDefault(pathEventNote, ""),
+	}
+}
+
+// normalizeEventAPIVersion prefixes the core group to a group-less API version such as "v1".
+func normalizeEventAPIVersion(apiVersion string) string {
+	if !strings.Contains(apiVersion, "/") {
+		return "core/" + apiVersion
+	}
+	return apiVersion
+}
+
+// isDryRunRequestURI returns true when the request URI has the dryRun query parameter.
+func isDryRunRequestURI(requestURI string) bool {
+	parsed, err := url.ParseRequestURI(requestURI)
+	if err != nil {
+		return false
+	}
+	return parsed.Query().Get("dryRun") != ""
 }

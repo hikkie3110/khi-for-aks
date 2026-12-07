@@ -69,6 +69,38 @@ requestURI: "/api/v1/namespaces/default/pods/test-pod"
 			},
 		},
 		{
+			desc: "dry run request",
+			input: `
+auditID: "test-audit-id-dry-run"
+verb: "delete"
+responseStatus:
+  code: 200
+objectRef:
+  apiGroup: "core"
+  apiVersion: "v1"
+  resource: "pods"
+  namespace: "default"
+  name: "test-pod"
+requestURI: "/api/v1/namespaces/default/pods/test-pod?dryRun=All"
+`,
+			want: k8saudit.K8sAuditLogFieldSet{
+				OperationID:     "test-audit-id-dry-run",
+				IsFirst:         true,
+				IsLast:          true,
+				IsDryRun:        true,
+				Principal:       "unknown",
+				StatusCode:      200,
+				RequestURI:      "/api/v1/namespaces/default/pods/test-pod?dryRun=All",
+				APIVersion:      "core/v1",
+				PluralKind:      "pods",
+				Namespace:       "default",
+				ResourceName:    "test-pod",
+				SubresourceName: "",
+				ClusterName:     "cluster",
+				Verb:            k8saudit.VerbDelete,
+			},
+		},
+		{
 			desc: "server generated name",
 			input: `
 auditID: "test-audit-id-2"
@@ -366,6 +398,30 @@ responseObject:
 				Subresource:  "status",
 				Reason:       "ScalingReplicaSet",
 				Message:      "Scaled up replica set test-deployment-123 to 3",
+			},
+		},
+		{
+			desc: "events.k8s.io/v1 event",
+			input: `
+responseObject:
+  apiVersion: "events.k8s.io/v1"
+  kind: "Event"
+  regarding:
+    apiVersion: "v1"
+    kind: "Pod"
+    namespace: "default"
+    name: "test-pod"
+  reason: "Scheduled"
+  note: "Successfully assigned default/test-pod to node-1"
+`,
+			want: OSSK8sEventFieldSet{
+				APIVersion:   "core/v1",
+				ResourceKind: "pod",
+				Namespace:    "default",
+				Resource:     "test-pod",
+				Subresource:  "",
+				Reason:       "Scheduled",
+				Message:      "Successfully assigned default/test-pod to node-1",
 			},
 		},
 		{
