@@ -113,7 +113,7 @@ func (f *auditLogFetcher) fetchAll(ctx context.Context, query azureaks.AuditLogQ
 // the window is split in half and each half is queried again until it reaches minQueryWindow.
 func (f *auditLogFetcher) fetchWindow(ctx context.Context, query azureaks.AuditLogQuery) ([][]byte, error) {
 	kql := query.BuildKQL()
-	timespan := azlogs.NewTimeInterval(query.StartTime.UTC(), query.EndTime.UTC())
+	timespan := newPreciseTimeInterval(query.StartTime, query.EndTime)
 	response, err := f.client.QueryWorkspace(ctx, f.workspaceID, azlogs.QueryBody{Query: &kql, Timespan: &timespan}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query Log Analytics workspace %s: %w", f.workspaceID, err)
@@ -135,6 +135,13 @@ func (f *auditLogFetcher) fetchWindow(ctx context.Context, query azureaks.AuditL
 		auditLogs = append(auditLogs, logsInHalf...)
 	}
 	return auditLogs, nil
+}
+
+// newPreciseTimeInterval builds a timespan keeping fractional seconds.
+// azlogs.NewTimeInterval formats with RFC3339 and drops them, which would cut logs at split window boundaries
+// such as 00:00:37.5 where the KQL filter uses the precise time.
+func newPreciseTimeInterval(startTime, endTime time.Time) azlogs.TimeInterval {
+	return azlogs.TimeInterval(startTime.UTC().Format(time.RFC3339Nano) + "/" + endTime.UTC().Format(time.RFC3339Nano))
 }
 
 // splitQueryByWindow splits the time range of the query into consecutive windows not longer than window.

@@ -134,3 +134,23 @@ func TestAuditLogQueryTaskPartialErrorAtMinimumWindow(t *testing.T) {
 		t.Errorf("auditLogQueryTask error = nil, want an error")
 	}
 }
+
+// TestNewPreciseTimeInterval verifies fractional seconds are kept in the timespan.
+func TestNewPreciseTimeInterval(t *testing.T) {
+	startTime := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	endTime := startTime.Add(37500 * time.Millisecond)
+
+	got := newPreciseTimeInterval(startTime, endTime)
+
+	want := azlogs.TimeInterval("2026-12-01T00:00:00Z/2026-12-01T00:00:37.5Z")
+	if got != want {
+		t.Errorf("newPreciseTimeInterval() = %s, want %s", got, want)
+	}
+	gotStart, gotEnd, err := got.Values()
+	if err != nil {
+		t.Fatalf("TimeInterval.Values() returned unexpected error: %v", err)
+	}
+	if !gotStart.Equal(startTime) || !gotEnd.Equal(endTime) {
+		t.Errorf("TimeInterval.Values() = %v, %v, want %v, %v", gotStart, gotEnd, startTime, endTime)
+	}
+}
