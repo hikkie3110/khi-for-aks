@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package ossk8s_impl
+package ossk8s
 
 import (
 	"context"
@@ -26,7 +26,6 @@ import (
 	"github.com/GoogleCloudPlatform/khi/pkg/model/log"
 	"github.com/GoogleCloudPlatform/khi/pkg/task/inspection/common/k8saudit"
 	"github.com/GoogleCloudPlatform/khi/pkg/task/inspection/inspectioncore"
-	ossk8s "github.com/GoogleCloudPlatform/khi/pkg/task/inspection/oss/k8s"
 	"github.com/GoogleCloudPlatform/khi/pkg/testutil/testchangeset"
 	"github.com/GoogleCloudPlatform/khi/pkg/testutil/testlog"
 )
@@ -42,7 +41,7 @@ func TestProcessOSSK8sEventLog(t *testing.T) {
 			desc: "successful event log ingestion without UID",
 			input: testlog.NewMockLog(
 				time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC),
-				ossk8s.OSSK8sEventFieldSet{
+				OSSK8sEventFieldSet{
 					Reason:  "Scheduled",
 					Message: "Successfully assigned default/test-pod to node-1",
 				},
@@ -59,7 +58,7 @@ func TestProcessOSSK8sEventLog(t *testing.T) {
 			desc: "replaces resource UID in message with readable name",
 			input: testlog.NewMockLog(
 				time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC),
-				ossk8s.OSSK8sEventFieldSet{
+				OSSK8sEventFieldSet{
 					Reason:  "SuccessfulCreate",
 					Message: "Created pod: my-job-pod (UID: a1b2c3d4-e5f6-7890-abcd-ef0123456789)",
 				},
@@ -81,7 +80,7 @@ func TestProcessOSSK8sEventLog(t *testing.T) {
 			desc: "replaces multiple distinct UIDs and duplicate UID occurrences in message",
 			input: testlog.NewMockLog(
 				time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC),
-				ossk8s.OSSK8sEventFieldSet{
+				OSSK8sEventFieldSet{
 					Reason:  "SyncLoop",
 					Message: `Processing pod: a1b2c3d4-e5f6-7890-abcd-ef0123456789 and service: f9e8d7c6-b5a4-3210-fedc-ba9876543210 (retry for a1b2c3d4-e5f6-7890-abcd-ef0123456789)`,
 				},
@@ -109,7 +108,7 @@ func TestProcessOSSK8sEventLog(t *testing.T) {
 			desc: "event with empty message",
 			input: testlog.NewMockLog(
 				time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC),
-				ossk8s.OSSK8sEventFieldSet{
+				OSSK8sEventFieldSet{
 					Reason:  "Scheduled",
 					Message: "",
 				},
@@ -133,9 +132,9 @@ func TestProcessOSSK8sEventLog(t *testing.T) {
 				}
 			}
 
-			cs, err := processOSSK8sEventLog(tc.input, finder)
+			cs, err := ProcessOSSK8sEventLog(tc.input, finder)
 			if err != nil {
-				t.Fatalf("processOSSK8sEventLog() returned unexpected error: %v", err)
+				t.Fatalf("ProcessOSSK8sEventLog() returned unexpected error: %v", err)
 			}
 
 			tc.assert(t, cs)
@@ -149,13 +148,13 @@ func TestMapOSSK8sEventLog(t *testing.T) {
 
 	testCases := []struct {
 		desc                    string
-		input                   ossk8s.OSSK8sEventFieldSet
+		input                   OSSK8sEventFieldSet
 		resourceIdentitiesByUID map[string]*k8saudit.ResourceIdentity
 		assert                  func(t *testing.T, ctx context.Context, cs *khifilev6.TimelineChangeSet)
 	}{
 		{
 			desc: "namespaced resource event",
-			input: ossk8s.OSSK8sEventFieldSet{
+			input: OSSK8sEventFieldSet{
 				APIVersion:   "apps/v1",
 				ResourceKind: "deployment",
 				Namespace:    "default",
@@ -178,7 +177,7 @@ func TestMapOSSK8sEventLog(t *testing.T) {
 		},
 		{
 			desc: "namespaced subresource event",
-			input: ossk8s.OSSK8sEventFieldSet{
+			input: OSSK8sEventFieldSet{
 				APIVersion:   "apps/v1",
 				ResourceKind: "deployment",
 				Namespace:    "default",
@@ -202,7 +201,7 @@ func TestMapOSSK8sEventLog(t *testing.T) {
 		},
 		{
 			desc: "cluster-scoped resource event",
-			input: ossk8s.OSSK8sEventFieldSet{
+			input: OSSK8sEventFieldSet{
 				APIVersion:   "core/v1",
 				ResourceKind: "node",
 				Namespace:    "cluster-scope",
@@ -224,7 +223,7 @@ func TestMapOSSK8sEventLog(t *testing.T) {
 		},
 		{
 			desc: "event with UID in message matching another resource",
-			input: ossk8s.OSSK8sEventFieldSet{
+			input: OSSK8sEventFieldSet{
 				APIVersion:   "batch/v1",
 				ResourceKind: "job",
 				Namespace:    "default",
@@ -261,7 +260,7 @@ func TestMapOSSK8sEventLog(t *testing.T) {
 		},
 		{
 			desc: "event with UID in message matching primary resource does not duplicate event",
-			input: ossk8s.OSSK8sEventFieldSet{
+			input: OSSK8sEventFieldSet{
 				APIVersion:   "core/v1",
 				ResourceKind: "pod",
 				Namespace:    "default",
@@ -292,7 +291,7 @@ func TestMapOSSK8sEventLog(t *testing.T) {
 		},
 		{
 			desc: "event with multiple distinct UIDs and duplicate secondary UID occurrences",
-			input: ossk8s.OSSK8sEventFieldSet{
+			input: OSSK8sEventFieldSet{
 				APIVersion:   "batch/v1",
 				ResourceKind: "job",
 				Namespace:    "default",
@@ -341,7 +340,7 @@ func TestMapOSSK8sEventLog(t *testing.T) {
 		},
 		{
 			desc: "event with empty message stages primary resource only",
-			input: ossk8s.OSSK8sEventFieldSet{
+			input: OSSK8sEventFieldSet{
 				APIVersion:   "core/v1",
 				ResourceKind: "pod",
 				Namespace:    "default",
@@ -375,9 +374,9 @@ func TestMapOSSK8sEventLog(t *testing.T) {
 					_ = finder.AddPattern(k, v)
 				}
 			}
-			cs, err := mapOSSK8sEventLog(ctx, l, finder)
+			cs, err := MapOSSK8sEventLog(ctx, l, finder)
 			if err != nil {
-				t.Fatalf("mapOSSK8sEventLog() returned an unexpected error: %v", err)
+				t.Fatalf("MapOSSK8sEventLog() returned an unexpected error: %v", err)
 			}
 
 			tc.assert(t, ctx, cs)
