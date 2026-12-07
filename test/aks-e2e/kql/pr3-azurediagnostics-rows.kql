@@ -1,0 +1,6 @@
+// Raw AzureDiagnostics rows for the PR #3 upload test. Only kube-audit-admin: with both
+// categories every write event would appear twice and not match the other admin-only exports.
+AzureDiagnostics
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| where Category == "kube-audit-admin"
+| where _ResourceId =~ "{AKS_ID}"

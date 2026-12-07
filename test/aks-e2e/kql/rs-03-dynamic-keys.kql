@@ -1,0 +1,19 @@
+// [rs] Keys found inside the dynamic columns of {TABLE}.
+// PRs assume the same camelCase keys as audit.k8s.io/v1 (objectRef.namespace, user.username, responseStatus.code ...).
+{TABLE}
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| take 5000
+| project ObjectRef = todynamic(ObjectRef), User = todynamic(User), ResponseStatus = todynamic(ResponseStatus),
+          ImpersonatedUser = todynamic(ImpersonatedUser), Annotations = todynamic(Annotations)
+| extend pairs = pack_array(
+    bag_pack("col", "ObjectRef", "keys", bag_keys(ObjectRef)),
+    bag_pack("col", "User", "keys", bag_keys(User)),
+    bag_pack("col", "ResponseStatus", "keys", bag_keys(ResponseStatus)),
+    bag_pack("col", "ImpersonatedUser", "keys", bag_keys(ImpersonatedUser)),
+    bag_pack("col", "Annotations", "keys", bag_keys(Annotations)))
+| mv-expand pair = pairs
+| extend col = tostring(pair.col), keyList = pair.keys
+| mv-expand k = keyList to typeof(string)
+| where isnotempty(k)
+| summarize rows = count() by col, k
+| order by col asc, k asc

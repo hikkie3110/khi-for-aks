@@ -1,0 +1,4 @@
+// [rs] Columns and types of {TABLE}. Compare with the column names PR #1/#2/#3 read.
+{TABLE}
+| getschema
+| project ColumnName, ColumnType, DataType

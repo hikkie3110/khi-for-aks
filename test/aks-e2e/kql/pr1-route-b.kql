@@ -1,0 +1,6 @@
+// The query from the PR #1 guide (route B), unchanged.
+AzureDiagnostics
+| where TimeGenerated between (todatetime('{FROM}') .. todatetime('{TO}'))
+| where Category == 'kube-audit-admin'
+| where _ResourceId =~ '{AKS_ID}'
+| project log_s

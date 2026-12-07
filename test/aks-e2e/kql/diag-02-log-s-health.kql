@@ -1,0 +1,12 @@
+// [diag] Is every log_s a complete audit event JSON? How long can it get?
+AzureDiagnostics
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| where Category in~ ("kube-audit", "kube-audit-admin")
+| extend e = parse_json(log_s), len = strlen(log_s)
+| summarize events = count(),
+            parsed = countif(isnotempty(tostring(e.auditID))),
+            broken = countif(isempty(tostring(e.auditID))),
+            maxLen = max(len),
+            skippedTooBig = countif(log_s has "skipped-too-big-size-object"),
+            responseComplete = countif(tostring(e.stage) == "ResponseComplete")
+    by Category

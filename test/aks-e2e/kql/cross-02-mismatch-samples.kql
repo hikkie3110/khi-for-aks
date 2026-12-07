@@ -1,0 +1,15 @@
+// [rs + diag] Up to 20 events whose times or objectRef differ between the two modes.
+let rs = AKSAuditAdmin
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| project AuditId, Stage, rsStage = StageReceivedTime, rsReq = RequestReceivedTime, rsObjectRef = todynamic(ObjectRef);
+let diag = workspace("{DIAG_WS_GUID}").AzureDiagnostics
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| where Category == "kube-audit-admin"
+| extend e = parse_json(log_s)
+| project dAuditId = tostring(e.auditID), dStage = tostring(e.stage), dStageRaw = tostring(e.stageTimestamp),
+          dReqRaw = tostring(e.requestReceivedTimestamp), dObjectRef = e.objectRef;
+rs
+| join kind=inner diag on $left.AuditId == $right.dAuditId, $left.Stage == $right.dStage
+| where rsStage != todatetime(dStageRaw) or rsReq != todatetime(dReqRaw) or tostring(rsObjectRef.name) != tostring(dObjectRef.name)
+| project AuditId, Stage, rsStage, dStageRaw, rsReq, dReqRaw, rsObjectRef, dObjectRef
+| take 20

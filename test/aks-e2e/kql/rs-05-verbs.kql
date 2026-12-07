@@ -1,0 +1,5 @@
+// [rs] Verb distribution. AKSAuditAdmin should have no get/list (watch may remain; KHI ignores it).
+{TABLE}
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| summarize events = count() by Verb, Stage
+| order by events desc

@@ -1,0 +1,55 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Workloads that fail on purpose.
+# 1. Image that does not exist -> ErrImagePull / ImagePullBackOff
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-image
+  namespace: khi-e2e
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bad-image
+  template:
+    metadata:
+      labels:
+        app: bad-image
+    spec:
+      containers:
+        - name: app
+          image: __BAD_IMAGE__
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+---
+# 2. Container that exits with 1 -> CrashLoopBackOff
+apiVersion: v1
+kind: Pod
+metadata:
+  name: crashloop
+  namespace: khi-e2e
+spec:
+  restartPolicy: Always
+  containers:
+    - name: app
+      image: __BUSYBOX_IMAGE__
+      command: ["sh", "-c", "echo crashing; sleep 3; exit 1"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 8Mi

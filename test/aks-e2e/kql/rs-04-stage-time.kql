@@ -1,0 +1,12 @@
+// [rs] StageReceivedTime: never empty? How far from TimeGenerated? How late does ingestion happen?
+// PR #1/#2/#3 use StageReceivedTime as stageTimestamp. PR #2 filters on TimeGenerated.
+{TABLE}
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| summarize events = count(),
+            nullStageReceivedTime = countif(isnull(StageReceivedTime)),
+            minTimeGeneratedMinusStageSec = min(datetime_diff('second', TimeGenerated, StageReceivedTime)),
+            maxTimeGeneratedMinusStageSec = max(datetime_diff('second', TimeGenerated, StageReceivedTime)),
+            avgIngestLagSec = avg(datetime_diff('second', ingestion_time(), StageReceivedTime)),
+            maxIngestLagSec = max(datetime_diff('second', ingestion_time(), StageReceivedTime))
+    by Stage, Level
+| order by Stage asc, Level asc

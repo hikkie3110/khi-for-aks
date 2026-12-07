@@ -1,0 +1,5 @@
+// [diag] Category values (case!) and _ResourceId in AzureDiagnostics. PR #2 compares Category == "kube-audit(-admin)".
+AzureDiagnostics
+| where TimeGenerated between (datetime({FROM}) .. datetime({TO}))
+| summarize events = count() by Category, ResourceProvider, _ResourceId
+| extend pr2SuffixMatch = _ResourceId endswith "{CLUSTER_SUFFIX}"

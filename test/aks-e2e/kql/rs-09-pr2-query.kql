@@ -1,0 +1,8 @@
+// [rs] The KQL that PR #2 (azure/aks, kql.go BuildKQL) sends for resource-specific tables.
+// Keep in sync with pkg/task/inspection/azure/aks/kql.go.
+{TABLE}
+| where TimeGenerated >= datetime({FROM}) and TimeGenerated < datetime({TO})
+| where _ResourceId endswith "{CLUSTER_SUFFIX}"
+| where Stage == "ResponseComplete"
+| where Verb !in ("get", "list", "watch")
+| project AuditLog = tostring(bag_pack("kind", "Event", "apiVersion", "audit.k8s.io/v1", "auditID", AuditId, "level", Level, "stage", Stage, "requestURI", RequestUri, "verb", Verb, "user", User, "sourceIPs", SourceIps, "userAgent", UserAgent, "objectRef", ObjectRef, "responseStatus", ResponseStatus, "requestObject", RequestObject, "responseObject", ResponseObject, "requestReceivedTimestamp", RequestReceivedTime, "stageTimestamp", StageReceivedTime, "annotations", Annotations))
