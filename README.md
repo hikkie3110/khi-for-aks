@@ -119,8 +119,8 @@ KHI authenticates with the Azure SDK's `DefaultAzureCredential`, so it can read 
 ```bash
 git clone https://github.com/hikkie3110/khi-for-aks.git
 cd khi-for-aks
-make setup     # installs npm packages and generates code
-make build     # builds the frontend and backend into ./khi
+(cd web && npm install)   # installs frontend packages
+make build                # generates code and builds the frontend and backend into ./khi
 
 az login
 ./khi
@@ -135,7 +135,7 @@ Open `http://localhost:8080` in your browser.
 The container does not include the Azure CLI, so `az login` credentials cannot be used. Pass service principal environment variables instead (`EnvironmentCredential` in `DefaultAzureCredential`). They are not needed if you only use file upload.
 
 ```bash
-make setup
+(cd web && npm install)
 make build                          # the image includes the generated code and the built frontend
 docker build -t khi-for-aks .
 
@@ -186,11 +186,13 @@ az monitor log-analytics query \
   --workspace "$WS_GUID" \
   --analytics-query "AKSAuditAdmin
     | where TimeGenerated between (datetime(2026-12-07T00:00:00Z) .. datetime(2026-12-07T06:00:00Z))
-    | where _ResourceId endswith '/managedclusters/$AKS'" \
+    | where _ResourceId endswith '/managedclusters/$AKS'
+    | where Verb !in ('get', 'list', 'watch')" \
   -o json > aks_audit.json
 ```
 
 - The cluster name on the timeline is always `cluster`. Put logs of only one cluster in a file.
+- A single query returns at most about 500,000 rows / 64 MB, and the output is cut off beyond that. For busy clusters, split the time range into several files.
 - CSV exports are not supported.
 - Audit logs contain request and response bodies. Handle the files with care.
 

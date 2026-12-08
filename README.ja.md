@@ -119,8 +119,8 @@ KHI は Azure SDK の `DefaultAzureCredential` で認証するので、`az login
 ```bash
 git clone https://github.com/hikkie3110/khi-for-aks.git
 cd khi-for-aks
-make setup     # npm パッケージのインストールとコード生成
-make build     # フロントエンドとバックエンドをビルドして ./khi を作る
+(cd web && npm install)   # フロントエンドの npm パッケージをインストール
+make build                # コード生成とビルドを行い ./khi を作る
 
 az login
 ./khi
@@ -135,7 +135,7 @@ az login
 コンテナには Azure CLI が入っていないため、`az login` の認証情報は使えません。サービスプリンシパルの環境変数（`DefaultAzureCredential` の `EnvironmentCredential`）を渡します。ファイルアップロードだけを使う場合は環境変数は不要です。
 
 ```bash
-make setup
+(cd web && npm install)
 make build                          # コード生成とフロントエンドのビルド結果がイメージに含まれる
 docker build -t khi-for-aks .
 
@@ -186,11 +186,13 @@ az monitor log-analytics query \
   --workspace "$WS_GUID" \
   --analytics-query "AKSAuditAdmin
     | where TimeGenerated between (datetime(2026-12-07T00:00:00Z) .. datetime(2026-12-07T06:00:00Z))
-    | where _ResourceId endswith '/managedclusters/$AKS'" \
+    | where _ResourceId endswith '/managedclusters/$AKS'
+    | where Verb !in ('get', 'list', 'watch')" \
   -o json > aks_audit.json
 ```
 
 - タイムライン上のクラスタ名は常に `cluster` になります。1 つのファイルには 1 クラスタ分のログだけを入れてください。
+- 1 回のクエリで返るのは約 50 万行 / 64 MB までで、それを超えると途中で切れます。ログが多いクラスタでは期間を分けて複数のファイルに出力してください。
 - CSV エクスポートには対応していません。
 - 監査ログにはリクエスト・レスポンスの本文が含まれます。ファイルの取り扱いに注意してください。
 
